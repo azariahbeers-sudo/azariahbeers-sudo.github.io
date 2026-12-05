@@ -1,0 +1,1759 @@
+// ============================================================
+//  SKY ACES — the whole game lives in this file.
+//
+//  A "3D engine" called three.js does the drawing. We just tell it
+//  what to draw (a globe, clouds, a plane) and move things around.
+// ============================================================
+import * as THREE from './vendor/three.module.js';
+
+// ============================================================
+//  SETTINGS — change these numbers to tweak how the game feels
+// ============================================================
+const GLOBE_RADIUS = 800;    // size of the planet (bigger = more room to fly)
+const GLOBE_DETAIL = 34;     // how finely the ground is cut into triangles (bigger = smaller triangles)
+const TERRAIN_SCALE = 3.6;   // how many pieces of land fit round the globe (bigger = more, smaller pieces)
+const CLOUD_COUNT = 160;     // how many clouds float around the globe
+const CRUISE_ALTITUDE = 32;  // how high above the sea the plane starts
+const MIN_CLEARANCE = 12;    // the plane never gets closer to the ground than this
+const MAX_ALTITUDE = 95;     // ...or higher than this
+const PLANE_SPEED = 60;      // normal flying speed, in units per second
+const BOOST_SPEED = 92;      // speed while holding "faster"
+const BRAKE_SPEED = 34;      // speed while holding "slower"
+const DIVE_BOOST = 22;       // how much diving speeds you up (and climbing slows you down)
+const MIN_SPEED = 25;
+const MAX_SPEED = 100;
+const MAX_BANK = 0.9;        // steepest roll when turning (radians)
+const MAX_PITCH = 0.5;       // steepest climb / dive (radians)
+const TURN_RATE = 0.9;       // how fast a banked plane swings round
+const CAMERA_BACK = 22;      // how far behind the plane the camera sits
+const CAMERA_UP = 12;        // how far above the plane the camera sits
+
+const RING_COUNT = 50;       // how many golden rings float around the globe
+const RING_RADIUS = 10;      // size of a ring (the hole you fly through is a little smaller)
+const RING_RESPAWN = 25;     // seconds until a collected ring appears again somewhere new
+
+const BALLOON_COUNT = 60;    // how many hot air balloons float around the globe
+const BALLOON_SCALE = 1.25;  // size of a balloon (1 = about as wide as the plane is long)
+const BALLOON_RADIUS = 7.5;  // a bullet this close to the middle of a balloon pops it
+const BALLOON_RESPAWN = 20;  // seconds until a popped balloon is replaced by a new one
+
+const BULLET_SPEED = 280;    // how fast bullets fly (the plane flies at PLANE_SPEED)
+const BULLET_LIFETIME = 1.1; // seconds a bullet flies before it fades away
+const FIRE_INTERVAL = 0.16;  // seconds between shots while Space is held
+const AIM_DISTANCE = 170;    // how far ahead of the plane the crosshair sits
+const MAX_HEALTH = 15;       // how many hits your plane can take
+const LOOP_TIME = 2.4;       // seconds a loop-the-loop takes
+const LOOP_RATE = (Math.PI * 2) / LOOP_TIME; // how fast the nose swings round during a loop
+
+const ENEMY_COUNT = 10;            // how many enemy planes patrol the globe
+const ENEMY_PATROL_SPEED = 40;     // how fast an enemy flies when it has not seen you
+const ENEMY_CHASE_SPEED = 50;      // ...and when it is chasing you (your plane does 60)
+const ENEMY_TURN_RATE = 0.8;       // how fast an enemy swings round
+const ENEMY_SCALE = 1.4;           // enemy planes are a bit bigger than yours, so they are easier to see
+const ENEMY_HEALTH = 3;            // hits needed to shoot an enemy down
+const ENEMY_HIT_RADIUS = 4.5;      // your bullets must come this close to hit an enemy
+const ENEMY_ENGAGE_DISTANCE = 170; // an enemy starts chasing when you are this close
+const ENEMY_LEAVE_DISTANCE = 260;  // ...and gives up when you are this far away
+const ENEMY_SHOOT_DISTANCE = 120;  // it opens fire when you are this close and in front of its nose
+const ENEMY_FIRE_INTERVAL = 0.7;   // seconds between an enemy's shots
+const ENEMY_BULLET_SPEED = 190;    // enemy bullets are slower than yours, so you can dodge them
+const ENEMY_BULLET_LIFETIME = 1.0;
+const ENEMY_RESPAWN = 15;          // seconds until a shot-down enemy is replaced
+const PLAYER_HIT_RADIUS = 3;       // enemy bullets must come this close to hit you
+
+const SKY_TOP = 0x2f7fe0;      // blue at the top of the sky
+const SKY_HORIZON = 0xd4f0ff;  // pale blue near the horizon
+
+// ============================================================
+//  SMALL HELPERS
+// ============================================================
+const UP = new THREE.Vector3(0, 1, 0);
+const FORWARD = new THREE.Vector3(0, 0, 1);
+
+// A random number maker that gives the same numbers every time,
+// so the world looks the same each time you play.
+function makeRandom(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// A random spot on the globe, as a direction from its centre.
+function randomDirection(rand) {
+  const y = rand() * 2 - 1;
+  const angle = rand() * Math.PI * 2;
+  const r = Math.sqrt(1 - y * y);
+  return new THREE.Vector3(r * Math.cos(angle), y, r * Math.sin(angle));
+}
+
+// Moves something along the curve of the globe.
+//   heading = which way it is going, flat along the ground
+//   pitch   = how steeply it is climbing (+) or diving (-)
+// `pos` and `heading` are both changed.
+const scratchUp = new THREE.Vector3();
+function moveAroundGlobe(pos, heading, pitch, distance) {
+  const height = pos.length();
+  pos.addScaledVector(heading, distance * Math.cos(pitch));
+  pos.setLength(height + distance * Math.sin(pitch));
+  scratchUp.copy(pos).normalize();
+  heading.addScaledVector(scratchUp, -heading.dot(scratchUp)).normalize();
+}
+
+// Bullets move fast, so a quick bullet could jump right over a target between two frames.
+// This checks the whole path a bullet flew this frame, not just where it ended up.
+// It answers: did the path from `from` to `to` come within `radius` of `center`?
+const sweep = new THREE.Vector3();
+const sweepToCenter = new THREE.Vector3();
+function passesClose(from, to, center, radius) {
+  sweep.copy(to).sub(from);
+  sweepToCenter.copy(center).sub(from);
+  const pathLengthSquared = sweep.lengthSq();
+  const t = pathLengthSquared > 0
+    ? THREE.MathUtils.clamp(sweep.dot(sweepToCenter) / pathLengthSquared, 0, 1)
+    : 0;
+  return sweepToCenter.addScaledVector(sweep, -t).lengthSq() < radius * radius;
+}
+
+// Points a plane model the right way: nose along its path, rolled by its bank angle.
+// Afterwards `modelFwd` is the way the nose points and `modelRight` is the level right-hand side.
+const modelFwd = new THREE.Vector3();
+const modelRight = new THREE.Vector3();
+const modelNoseUp = new THREE.Vector3();
+const modelBankedUp = new THREE.Vector3();
+const modelBankedRight = new THREE.Vector3();
+const modelBack = new THREE.Vector3();
+const modelBasis = new THREE.Matrix4();
+function placePlaneModel(mesh, pos, up, heading, pitch, bank) {
+  modelFwd.copy(heading).multiplyScalar(Math.cos(pitch)).addScaledVector(up, Math.sin(pitch));
+  modelRight.crossVectors(modelFwd, up).normalize();
+  modelNoseUp.crossVectors(modelRight, modelFwd);
+  modelBankedUp.copy(modelNoseUp).multiplyScalar(Math.cos(bank)).addScaledVector(modelRight, Math.sin(bank));
+  modelBankedRight.copy(modelRight).multiplyScalar(Math.cos(bank)).addScaledVector(modelNoseUp, -Math.sin(bank));
+  modelBack.copy(modelFwd).negate();
+  modelBasis.makeBasis(modelBankedRight, modelBankedUp, modelBack);
+  mesh.quaternion.setFromRotationMatrix(modelBasis);
+  mesh.position.copy(pos);
+}
+
+// Works out how steeply something may climb or dive right now, so that it stays
+// MIN_CLEARANCE above the ground and below MAX_ALTITUDE. The answer is left in
+// `lowestPitch` and `highestPitch`.
+let lowestPitch = 0;
+let highestPitch = 0;
+function limitPitch(pos, up) {
+  const heightAboveSea = pos.length() - GLOBE_RADIUS;
+  const heightAboveGround = heightAboveSea - groundHeight(up);
+  lowestPitch = -MAX_PITCH;
+  highestPitch = MAX_PITCH;
+  if (heightAboveGround < MIN_CLEARANCE + 5) {
+    lowestPitch = THREE.MathUtils.clamp((MIN_CLEARANCE + 5 - heightAboveGround) / 5, 0, 1) * 0.35;
+  }
+  if (heightAboveSea > MAX_ALTITUDE - 6) {
+    highestPitch = -THREE.MathUtils.clamp((heightAboveSea - (MAX_ALTITUDE - 6)) / 6, 0, 1) * 0.35;
+  }
+}
+
+// ============================================================
+//  THE LANDSCAPE
+//  "Noise" is a way to get smooth random bumps. We use it to
+//  decide where there is sea and where there is land.
+// ============================================================
+function hash3(x, y, z) {
+  const h = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
+  return h - Math.floor(h);
+}
+
+function valueNoise(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const w = zf * zf * (3 - 2 * zf);
+  const mix = (a, b, t) => a + (b - a) * t;
+  return mix(
+    mix(mix(hash3(xi, yi, zi), hash3(xi + 1, yi, zi), u),
+        mix(hash3(xi, yi + 1, zi), hash3(xi + 1, yi + 1, zi), u), v),
+    mix(mix(hash3(xi, yi, zi + 1), hash3(xi + 1, yi, zi + 1), u),
+        mix(hash3(xi, yi + 1, zi + 1), hash3(xi + 1, yi + 1, zi + 1), u), v),
+    w);
+}
+
+// Big bumps plus smaller bumps on top.
+function terrainNoise(dir) {
+  const x = dir.x * TERRAIN_SCALE, y = dir.y * TERRAIN_SCALE, z = dir.z * TERRAIN_SCALE;
+  return 0.55 * valueNoise(x + 10, y + 20, z + 30)
+       + 0.30 * valueNoise(x * 2.1 + 15.2, y * 2.1 + 21.3, z * 2.1 + 39.1)
+       + 0.15 * valueNoise(x * 4.3 + 12.7, y * 4.3 + 28.4, z * 4.3 + 33.6);
+}
+
+const SEA_LEVEL = 0.52;   // noise value where the sea meets the land
+const LAND_HEIGHT = 34;   // how tall the hills get
+
+// How high the ground is above the sea at a spot on the globe (0 = sea).
+function groundHeight(dir) {
+  return Math.max(0, terrainNoise(dir) - SEA_LEVEL) * LAND_HEIGHT;
+}
+
+// A flat colour for everything that is not lit by the sun.
+function flatMaterial(color) {
+  return new THREE.MeshLambertMaterial({ color, flatShading: true });
+}
+
+function makeGlobe() {
+  // Start with a ball made of big flat triangles, then colour and shape each one.
+  let geo = new THREE.IcosahedronGeometry(GLOBE_RADIUS, GLOBE_DETAIL);
+  if (geo.index) geo = geo.toNonIndexed();
+  const positions = geo.attributes.position;
+  const colors = new Float32Array(positions.count * 3);
+  const rand = makeRandom(7);
+
+  const seaDeep = new THREE.Color(0x2a9bd8);
+  const seaShallow = new THREE.Color(0x5ccdee);
+  const sand = new THREE.Color(0xf6e3a1);
+  const grass = new THREE.Color(0x8ed65c);
+  const forest = new THREE.Color(0x4fae4a);
+
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const dir = new THREE.Vector3(), middle = new THREE.Vector3(), color = new THREE.Color();
+
+  for (let i = 0; i < positions.count; i += 3) {
+    // Every 3 points make one flat triangle.
+    a.fromBufferAttribute(positions, i);
+    b.fromBufferAttribute(positions, i + 1);
+    c.fromBufferAttribute(positions, i + 2);
+
+    // Lift the corners up to make hills (sea stays at sea level).
+    for (const corner of [a, b, c]) {
+      dir.copy(corner).normalize();
+      corner.copy(dir).multiplyScalar(GLOBE_RADIUS + groundHeight(dir));
+    }
+    positions.setXYZ(i, a.x, a.y, a.z);
+    positions.setXYZ(i + 1, b.x, b.y, b.z);
+    positions.setXYZ(i + 2, c.x, c.y, c.z);
+
+    // Give the whole triangle one colour, based on what is in the middle of it.
+    middle.copy(a).add(b).add(c).normalize();
+    const h = terrainNoise(middle);
+    if (h < SEA_LEVEL - 0.015) {
+      const depth = THREE.MathUtils.clamp((h - (SEA_LEVEL - 0.11)) / 0.095, 0, 1);
+      color.copy(seaDeep).lerp(seaShallow, depth);
+    } else if (h < SEA_LEVEL + 0.02) {
+      color.copy(sand);
+    } else if (h < SEA_LEVEL + 0.1) {
+      color.copy(grass);
+    } else {
+      color.copy(forest);
+    }
+    color.offsetHSL(0, 0, (rand() - 0.5) * 0.04); // tiny brightness differences
+    for (let j = 0; j < 3; j++) {
+      colors[(i + j) * 3] = color.r;
+      colors[(i + j) * 3 + 1] = color.g;
+      colors[(i + j) * 3 + 2] = color.b;
+    }
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+}
+
+// Joins several shapes into one bigger shape. The computer can draw one big shape
+// much faster than lots of small ones, so we use this for things there are many of.
+function mergeShapes(shapes) {
+  const positions = [];
+  const normals = [];
+  for (const shape of shapes) {
+    const triangles = shape.index ? shape.toNonIndexed() : shape;
+    positions.push(...triangles.attributes.position.array);
+    normals.push(...triangles.attributes.normal.array);
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  return merged;
+}
+
+function makeClouds() {
+  const rand = makeRandom(42);
+  const puffShape = new THREE.IcosahedronGeometry(1, 1);
+  const puffMaterial = flatMaterial(0xffffff);
+  puffMaterial.emissive.set(0x4a5058); // keeps the shaded side of a cloud bright and soft
+  const shapes = [];
+
+  for (let i = 0; i < CLOUD_COUNT; i++) {
+    // Where the whole cloud goes: somewhere on the globe, standing the right way up.
+    const dir = randomDirection(rand);
+    const altitude = GLOBE_RADIUS + 60 + rand() * 45;
+    const cloudTurn = new THREE.Quaternion().setFromUnitVectors(UP, dir);
+    cloudTurn.multiply(new THREE.Quaternion().setFromAxisAngle(UP, rand() * Math.PI));
+    const cloudPlace = new THREE.Matrix4().compose(
+      dir.clone().multiplyScalar(altitude), cloudTurn, new THREE.Vector3(1, 1, 1));
+
+    // A cloud is a few squashed balls stuck together.
+    const puffs = 3 + Math.floor(rand() * 4);
+    for (let p = 0; p < puffs; p++) {
+      const size = 7 + rand() * 8;
+      const puffPlace = new THREE.Matrix4().compose(
+        new THREE.Vector3(
+          (p - (puffs - 1) / 2) * 9 + (rand() - 0.5) * 4,
+          (rand() - 0.5) * 3,
+          (rand() - 0.5) * 8,
+        ),
+        new THREE.Quaternion().setFromAxisAngle(UP, rand() * Math.PI),
+        new THREE.Vector3(size, size * 0.55, size * 0.8),
+      );
+      const puff = puffShape.clone();
+      puff.applyMatrix4(new THREE.Matrix4().multiplyMatrices(cloudPlace, puffPlace));
+      shapes.push(puff);
+    }
+  }
+
+  // All the clouds become one big shape, so they can be drawn in one go.
+  return new THREE.Mesh(mergeShapes(shapes), puffMaterial);
+}
+
+// The sky is a giant ball around the camera, painted with a colour gradient.
+function makeSky() {
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      topColor: { value: new THREE.Color(SKY_TOP) },
+      horizonColor: { value: new THREE.Color(SKY_HORIZON) },
+      up: { value: new THREE.Vector3(0, 1, 0) },       // which way is "up" right now
+      sunDir: { value: new THREE.Vector3(0, 1, 0) },   // where the sun is
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 horizonColor;
+      uniform vec3 up;
+      uniform vec3 sunDir;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float height = smoothstep(-0.04, 0.2, dot(d, up));
+        vec3 col = mix(horizonColor, topColor, height);
+        float sun = max(dot(d, sunDir), 0.0);
+        col += vec3(1.0, 0.93, 0.7) * (pow(sun, 900.0) * 2.0 + pow(sun, 40.0) * 0.22);
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  return new THREE.Mesh(new THREE.SphereGeometry(2500, 32, 16), material);
+}
+
+// ============================================================
+//  PLANES
+//  Built from simple boxes and tubes. The nose points to -Z,
+//  the right wing to +X and the top of the plane to +Y.
+//  wingCount = 3 builds a triplane (your Fokker), 2 builds a biplane (the enemies).
+// ============================================================
+const FOKKER_COLORS = { body: 0xd8232a, stripe: 0xf3e6c4, engine: 0x33363b, propeller: 0x8a5a2b, pilot: 0x6b4a2f };
+const ENEMY_COLORS = { body: 0x4f5d4a, stripe: 0xf2c12e, engine: 0x2b2e33, propeller: 0x2b2e33, pilot: 0x2b2e33 };
+
+function makePlane(colors, wingCount) {
+  const plane = new THREE.Group();
+  const paint = flatMaterial(colors.body);
+  const trim = flatMaterial(colors.stripe);
+  const dark = flatMaterial(colors.engine);
+  const wood = flatMaterial(colors.propeller);
+  const leather = flatMaterial(colors.pilot);
+
+  // Fuselage: a six-sided tube, fat at the nose and thin at the tail.
+  const bodyShape = new THREE.CylinderGeometry(0.62, 0.22, 5.2, 6);
+  bodyShape.rotateY(Math.PI / 6);   // flat top instead of a ridge
+  bodyShape.rotateX(-Math.PI / 2);  // lay it along the flight direction
+  const body = new THREE.Mesh(bodyShape, paint);
+  body.position.z = 0.4;            // nose at z = -2.2, tail at z = +3.0
+  plane.add(body);
+
+  // A cream stripe round the back of the fuselage.
+  const stripeShape = new THREE.CylinderGeometry(0.34, 0.29, 0.5, 6);
+  stripeShape.rotateY(Math.PI / 6);
+  stripeShape.rotateX(-Math.PI / 2);
+  const stripe = new THREE.Mesh(stripeShape, trim);
+  stripe.position.z = 1.9;
+  plane.add(stripe);
+
+  // The wings are stacked: three high for a triplane, two for a biplane.
+  const wings = wingCount === 3
+    ? [{ span: 8.0, y: -0.45, z: -0.9 }, { span: 8.8, y: 0.15, z: -1.1 }, { span: 9.4, y: 0.75, z: -1.3 }]
+    : [{ span: 8.4, y: -0.35, z: -1.0 }, { span: 9.2, y: 0.6, z: -1.25 }];
+  for (const w of wings) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(w.span, 0.12, 1.3), paint);
+    wing.position.set(0, w.y, w.z);
+    plane.add(wing);
+  }
+
+  // Struts that hold the wings together.
+  const bottomWing = wings[0];
+  const topWing = wings[wings.length - 1];
+  for (const side of [-1, 1]) {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.1, topWing.y - bottomWing.y + 0.1, 0.1), wood);
+    strut.position.set(side * 3.3, (topWing.y + bottomWing.y) / 2, (topWing.z + bottomWing.z) / 2);
+    plane.add(strut);
+
+    const cabane = new THREE.Mesh(new THREE.BoxGeometry(0.08, topWing.y - 0.1, 0.08), wood);
+    cabane.position.set(side * 0.45, topWing.y / 2 + 0.05, topWing.z + 0.1);
+    plane.add(cabane);
+
+    // Wheels under the bottom wing.
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.7, 0.08), dark);
+    leg.position.set(side * 0.95, -0.8, -1.0);
+    plane.add(leg);
+
+    const wheelShape = new THREE.CylinderGeometry(0.33, 0.33, 0.14, 8);
+    wheelShape.rotateZ(Math.PI / 2);
+    const wheel = new THREE.Mesh(wheelShape, dark);
+    wheel.position.set(side * 0.95, -1.15, -1.0);
+    plane.add(wheel);
+  }
+
+  // Tail: a flat tailplane and a round rudder.
+  const tailplane = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.1, 0.95), paint);
+  tailplane.position.set(0, 0.12, 2.7);
+  plane.add(tailplane);
+
+  const rudderShape = new THREE.CylinderGeometry(0.62, 0.62, 0.1, 8);
+  rudderShape.rotateZ(Math.PI / 2);
+  const rudder = new THREE.Mesh(rudderShape, paint);
+  rudder.position.set(0, 0.5, 2.9);
+  plane.add(rudder);
+
+  // Engine at the nose.
+  const engineShape = new THREE.CylinderGeometry(0.66, 0.66, 0.7, 8);
+  engineShape.rotateX(-Math.PI / 2);
+  const engine = new THREE.Mesh(engineShape, dark);
+  engine.position.z = -2.4;
+  plane.add(engine);
+
+  // Propeller: two blades that spin round the nose.
+  const propeller = new THREE.Group();
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.26, 3.4, 0.07), wood);
+  propeller.add(blade);
+  const hub = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.45, 6), trim);
+  hub.rotation.x = -Math.PI / 2;
+  hub.position.z = -0.15;
+  propeller.add(hub);
+  propeller.position.z = -2.85;
+  plane.add(propeller);
+  plane.userData.propeller = propeller; // remembered so we can spin it
+
+  // The pilot: a little head in a leather cap, with a scarf.
+  const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 1), leather);
+  head.position.set(0, 0.52, 0.35);
+  plane.add(head);
+
+  const scarf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 0.9), trim);
+  scarf.position.set(0, 0.48, 0.95);
+  plane.add(scarf);
+  plane.userData.scarf = scarf;
+
+  return plane;
+}
+
+// ============================================================
+//  HOT AIR BALLOONS
+//  The balloon shape is made by spinning a curved outline around
+//  its vertical axis, then painting it in stripes.
+// ============================================================
+const BALLOON_SIDES = 10;
+const BALLOON_COLORS = [
+  [0xe8443a, 0xfff4dc],  // red and cream
+  [0xf7b32b, 0xf25c3c],  // yellow and orange
+  [0x3fa7e8, 0xfff4dc],  // blue and cream
+  [0x6cc24a, 0xffe36e],  // green and yellow
+  [0xb86bd6, 0xffc2d6],  // purple and pink
+];
+
+function makeBalloonShape(colorA, colorB) {
+  // The outline of a balloon, from the mouth at the bottom up to the top.
+  const outline = [
+    [1.2, -7.6], [2.0, -6.2], [3.6, -4.2], [5.2, -1.8], [6.0, 0.5],
+    [5.8, 2.6], [4.6, 5.0], [2.6, 6.5], [0.0, 7.0],
+  ].map(([radius, y]) => new THREE.Vector2(radius, y));
+  const geo = new THREE.LatheGeometry(outline, BALLOON_SIDES).toNonIndexed();
+
+  // Each slice of the shape gets one of the two colours, which makes stripes.
+  const positions = geo.attributes.position;
+  const colors = new Float32Array(positions.count * 3);
+  const a = new THREE.Color(colorA), b = new THREE.Color(colorB), color = new THREE.Color();
+  for (let i = 0; i < positions.count; i += 3) {
+    const x = (positions.getX(i) + positions.getX(i + 1) + positions.getX(i + 2)) / 3;
+    const z = (positions.getZ(i) + positions.getZ(i + 1) + positions.getZ(i + 2)) / 3;
+    const angle = (Math.atan2(x, z) + Math.PI * 2) % (Math.PI * 2);
+    const slice = Math.floor((angle / (Math.PI * 2)) * BALLOON_SIDES);
+    color.copy(slice % 2 === 0 ? a : b);
+    for (let j = 0; j < 3; j++) {
+      colors[(i + j) * 3] = color.r;
+      colors[(i + j) * 3 + 1] = color.g;
+      colors[(i + j) * 3 + 2] = color.b;
+    }
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const balloonMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const burstMaterial = flatMaterial(0xffffff); // shown for a moment when a balloon pops
+const basketMaterial = flatMaterial(0x9a6a3a);
+// One balloon shape per colour scheme, shared by all the balloons that use it.
+const balloonShapes = BALLOON_COLORS.map(([colorA, colorB]) => makeBalloonShape(colorA, colorB));
+
+function makeBalloon(shape) {
+  const balloon = new THREE.Group();
+
+  const envelope = new THREE.Mesh(shape, balloonMaterial);
+  balloon.add(envelope);
+
+  // The basket hangs below, on four ropes. They are joined into one shape.
+  const hanging = [new THREE.BoxGeometry(1.7, 1.3, 1.7).translate(0, -10.4, 0)];
+  for (const x of [-0.7, 0.7]) {
+    for (const z of [-0.7, 0.7]) {
+      hanging.push(new THREE.BoxGeometry(0.07, 2.3, 0.07).translate(x, -8.7, z));
+    }
+  }
+  balloon.add(new THREE.Mesh(mergeShapes(hanging), basketMaterial));
+
+  balloon.userData.envelope = envelope;
+  return balloon;
+}
+
+// ============================================================
+//  BUILD THE WORLD
+// ============================================================
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (error) {
+  document.getElementById('hint').textContent = 'Sorry — this browser could not start 3D graphics (WebGL).';
+  throw error;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(SKY_HORIZON, 180, 800); // distant things fade into the sky colour
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 5000);
+
+// Lights: soft light from the whole sky, plus the sun.
+const skyLight = new THREE.HemisphereLight(0xffffff, 0x9cc4e0, 1.7);
+scene.add(skyLight);
+const sun = new THREE.DirectionalLight(0xfff0d0, 2.0);
+scene.add(sun);
+scene.add(sun.target);
+
+const sky = makeSky();
+scene.add(sky);
+const globe = makeGlobe();
+scene.add(globe);
+const clouds = makeClouds();
+scene.add(clouds);
+
+// The plane and everything we need to know about how it is flying.
+//   pos     = where it is
+//   up      = the direction from the globe's centre to the plane
+//   heading = the direction it is flying, flat along the ground
+// It starts over the sea with a coastline ahead.
+const START_UP = new THREE.Vector3(-0.664, 0.054, 0.746).normalize();
+const START_HEADING = new THREE.Vector3(-0.736, 0.131, -0.664);
+const plane = {
+  mesh: makePlane(FOKKER_COLORS, 3),
+  pos: START_UP.clone().multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE),
+  up: START_UP.clone(),
+  heading: START_HEADING.clone(),
+  bank: 0,   // roll: + is right wing down
+  pitch: 0,  // + is nose up
+  speed: PLANE_SPEED,
+  prevPos: START_UP.clone().multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE), // where it was last frame
+  looping: false,   // true while doing a loop-the-loop
+  loopAngle: 0,     // how far round the loop the nose has swung (0 to 2 * PI)
+  crashing: false,  // true after the last hit, while the plane falls in flames
+};
+scene.add(plane.mesh);
+
+// A soft dark blob under the plane, so you can tell how high you are.
+const shadow = new THREE.Mesh(
+  new THREE.CircleGeometry(3.4, 14),
+  new THREE.MeshBasicMaterial({ color: 0x0b2a4a, transparent: true, opacity: 0.28, depthWrite: false }),
+);
+scene.add(shadow);
+
+// The camera remembers its own direction, so it can follow smoothly.
+const cameraHeading = plane.heading.clone();
+const cameraUp = plane.up.clone();
+let cameraLean = 0;
+
+// ---- Hot air balloons ----
+// Each balloon is: 'growing' (just appeared) -> 'alive' -> 'popping' -> 'falling' -> 'gone' -> 'growing' ...
+const balloons = [];
+const popTime = 0.3;    // seconds the balloon swells before it bursts
+const growTime = 0.8;   // seconds a new balloon takes to inflate
+let popped = 0;
+const poppedLabel = document.getElementById('popped');
+
+function addBalloon(direction, altitude) {
+  const mesh = makeBalloon(balloonShapes[balloons.length % balloonShapes.length]);
+  mesh.scale.setScalar(BALLOON_SCALE);
+  mesh.quaternion.setFromUnitVectors(UP, direction);
+  mesh.position.copy(direction).multiplyScalar(altitude);
+  scene.add(mesh);
+  balloons.push({ mesh, direction: direction.clone(), altitude, state: 'alive', timer: 0 });
+}
+
+function makeBalloons() {
+  // The first balloon floats straight ahead of where you start: an easy first target.
+  const ahead = plane.pos.clone();
+  moveAroundGlobe(ahead, START_HEADING.clone(), 0, 240);
+  addBalloon(ahead.clone().normalize(), GLOBE_RADIUS + CRUISE_ALTITUDE + 1);
+
+  // The rest are scattered around the globe, not too close to each other.
+  const rand = makeRandom(99);
+  for (let tries = 0; balloons.length < BALLOON_COUNT && tries < 3000; tries++) {
+    const direction = randomDirection(rand);
+    const altitude = GLOBE_RADIUS + 24 + rand() * 46;
+    const spot = direction.clone().multiplyScalar(altitude);
+    if (balloons.some((b) => b.mesh.position.distanceTo(spot) < 110)) continue;
+    addBalloon(direction, altitude);
+  }
+}
+makeBalloons();
+
+function popBalloon(balloon) {
+  balloon.state = 'popping';
+  balloon.timer = 0;
+  popped++;
+  poppedLabel.textContent = popped;
+}
+
+function updateBalloons(dt) {
+  for (const b of balloons) {
+    b.timer += dt;
+
+    if (b.state === 'growing') {
+      // A new balloon inflates.
+      const t = Math.min(b.timer / growTime, 1);
+      b.mesh.scale.setScalar(BALLOON_SCALE * t);
+      if (t >= 1) { b.state = 'alive'; b.timer = 0; }
+
+    } else if (b.state === 'alive') {
+      // Float gently up and down, turning slowly.
+      b.mesh.position.copy(b.direction).multiplyScalar(b.altitude + Math.sin(b.timer * 0.9) * 1.5);
+      b.mesh.rotateY(0.12 * dt);
+
+    } else if (b.state === 'popping') {
+      // Hit! The balloon flashes white and swells for a moment...
+      const t = Math.min(b.timer / popTime, 1);
+      b.mesh.userData.envelope.material = burstMaterial;
+      b.mesh.userData.envelope.scale.setScalar(1 + t * 0.4);
+      if (t >= 1) {
+        b.mesh.userData.envelope.visible = false;
+        b.state = 'falling';
+        b.timer = 0;
+      }
+
+    } else if (b.state === 'falling') {
+      // ...then the basket tumbles down out of the sky.
+      const fall = 0.5 * 45 * b.timer * b.timer;
+      b.mesh.position.copy(b.direction).multiplyScalar(b.altitude - fall);
+      b.mesh.rotateX(4 * dt);
+      if (fall > b.altitude - GLOBE_RADIUS - groundHeight(b.direction)) {
+        b.mesh.visible = false;
+        b.state = 'gone';
+        b.timer = 0;
+      }
+
+    } else if (b.state === 'gone') {
+      // After a while, a new balloon appears in the same place.
+      if (b.timer > BALLOON_RESPAWN) {
+        const envelope = b.mesh.userData.envelope;
+        envelope.material = balloonMaterial;
+        envelope.scale.setScalar(1);
+        envelope.visible = true;
+        b.mesh.visible = true;
+        b.mesh.scale.setScalar(0.01);
+        b.mesh.position.copy(b.direction).multiplyScalar(b.altitude);
+        b.mesh.quaternion.setFromUnitVectors(UP, b.direction);
+        b.state = 'growing';
+        b.timer = 0;
+      }
+    }
+  }
+}
+
+// ---- Golden rings ----
+// Each ring is: 'growing' (just appeared) -> 'active' -> 'collected' (you flew through it) -> 'gone' -> 'growing' ...
+const rings = [];
+const ringRand = makeRandom(555);
+let ringsFlown = 0;
+const ringsLabel = document.getElementById('rings');
+const ringShape = new THREE.TorusGeometry(RING_RADIUS, 1, 6, 14);
+const ringMaterial = new THREE.MeshLambertMaterial({ color: 0xffd23a, emissive: 0x6b4a00, flatShading: true });
+
+function addRing(direction, altitude, facing) {
+  const mesh = new THREE.Mesh(ringShape, ringMaterial);
+  mesh.position.copy(direction).multiplyScalar(altitude);
+  mesh.quaternion.setFromUnitVectors(FORWARD, facing); // the hole looks along `facing`
+  scene.add(mesh);
+  rings.push({ mesh, position: mesh.position, facing: facing.clone(), state: 'active', timer: 0, lastSide: null });
+}
+
+function makeRings() {
+  // The first ring stands straight ahead of where you start, facing you: an easy first pass.
+  const ahead = plane.pos.clone();
+  const heading = START_HEADING.clone();
+  moveAroundGlobe(ahead, heading, 0, 150);
+  addRing(ahead.clone().normalize(), GLOBE_RADIUS + CRUISE_ALTITUDE, heading);
+
+  // The rest are scattered around the globe, not too close to each other or to a balloon.
+  for (let tries = 0; rings.length < RING_COUNT && tries < 5000; tries++) {
+    const direction = randomDirection(ringRand);
+    const altitude = GLOBE_RADIUS + 24 + ringRand() * 51;
+    const spot = direction.clone().multiplyScalar(altitude);
+    if (rings.some((r) => r.position.distanceTo(spot) < 90)) continue;
+    if (balloons.some((b) => b.mesh.position.distanceTo(spot) < 30)) continue;
+    const facing = randomDirection(ringRand);
+    facing.addScaledVector(direction, -facing.dot(direction)).normalize();
+    addRing(direction, altitude, facing);
+  }
+}
+makeRings();
+
+// Puts a collected ring back in the game, somewhere new and well away from the player.
+function placeRingAgain(ring) {
+  const direction = randomDirection(ringRand);
+  while (direction.clone().multiplyScalar(GLOBE_RADIUS + 45).distanceTo(plane.pos) < 300) {
+    direction.copy(randomDirection(ringRand));
+  }
+  const facing = randomDirection(ringRand);
+  facing.addScaledVector(direction, -facing.dot(direction)).normalize();
+  ring.position.copy(direction).multiplyScalar(GLOBE_RADIUS + 24 + ringRand() * 51);
+  ring.facing.copy(facing);
+  ring.mesh.quaternion.setFromUnitVectors(FORWARD, facing);
+  ring.mesh.scale.setScalar(0.01);
+  ring.mesh.visible = true;
+  ring.state = 'growing';
+  ring.timer = 0;
+  ring.lastSide = null;
+}
+
+const ringSide = new THREE.Vector3();
+const ringCrossing = new THREE.Vector3();
+
+function updateRings(dt) {
+  for (const ring of rings) {
+    ring.timer += dt;
+
+    if (ring.state === 'growing') {
+      // A new ring swells into view.
+      const t = Math.min(ring.timer / 0.6, 1);
+      ring.mesh.scale.setScalar(Math.max(t, 0.01));
+      if (t >= 1) { ring.state = 'active'; ring.timer = 0; }
+
+    } else if (ring.state === 'collected') {
+      // You flew through it: the ring swells up for a moment, then vanishes.
+      const t = Math.min(ring.timer / 0.3, 1);
+      ring.mesh.scale.setScalar(1 + t * 0.5);
+      if (t >= 1) {
+        ring.mesh.visible = false;
+        ring.state = 'gone';
+        ring.timer = 0;
+      }
+
+    } else if (ring.state === 'gone') {
+      if (ring.timer > RING_RESPAWN) placeRingAgain(ring);
+      continue;
+    }
+
+    if (ring.state === 'gone' || ring.state === 'collected') continue;
+
+    // Did the plane pass through the flat face of the ring during this frame?
+    // `side` says how far in front of (+) or behind (-) the face the plane is.
+    const side = ringSide.copy(plane.pos).sub(ring.position).dot(ring.facing);
+    if (ring.lastSide !== null && side !== 0 && Math.sign(side) !== Math.sign(ring.lastSide)) {
+      // Find the spot where the plane crossed the face, and check it is inside the hole.
+      const t = ring.lastSide / (ring.lastSide - side);
+      ringCrossing.copy(plane.pos).sub(plane.prevPos).multiplyScalar(t).add(plane.prevPos);
+      if (ringCrossing.distanceTo(ring.position) < RING_RADIUS - 1) {
+        ring.state = 'collected';
+        ring.timer = 0;
+        ringsFlown++;
+        ringsLabel.textContent = ringsFlown;
+      }
+    }
+    ring.lastSide = side;
+  }
+}
+
+// ---- Enemy planes ----
+// Each enemy is: 'patrol' (lazy weaving flight) <-> 'chase' (it has seen you)
+//                'falling' (shot down) -> 'gone' (waiting to come back) -> 'patrol'
+const enemies = [];
+const enemyRand = makeRandom(123);
+const hitMaterial = flatMaterial(0xffffff); // a plane flashes white for a moment when it is hit
+const fireMaterial = new THREE.MeshBasicMaterial({ color: 0xff8a1e });
+let shotDown = 0;
+let hurtFlash = 0;
+const shotDownLabel = document.getElementById('shotDown');
+const hurtOverlay = document.getElementById('hurt');
+const warningLabel = document.getElementById('warning');
+
+function addEnemy(direction, altitude) {
+  const mesh = makePlane(ENEMY_COLORS, 2);
+  mesh.scale.setScalar(ENEMY_SCALE);
+
+  // Remember every part's normal colour, so the plane can flash white when it is hit.
+  mesh.traverse((part) => { if (part.isMesh) part.userData.paint = part.material; });
+
+  // A ball of fire, hidden until the plane is shot down.
+  const fire = new THREE.Mesh(new THREE.OctahedronGeometry(1.3, 0), fireMaterial);
+  fire.position.set(0, 0.2, -1.4);
+  fire.visible = false;
+  mesh.add(fire);
+  scene.add(mesh);
+
+  // Start it flying in a random direction along the ground.
+  const heading = randomDirection(enemyRand);
+  heading.addScaledVector(direction, -heading.dot(direction)).normalize();
+
+  const enemy = {
+    mesh,
+    fire,
+    pos: direction.clone().multiplyScalar(altitude),
+    up: direction.clone(),
+    heading,
+    bank: 0,
+    pitch: 0,
+    speed: ENEMY_PATROL_SPEED,
+    cruise: altitude - GLOBE_RADIUS, // the height it likes to fly at
+    state: 'patrol',
+    health: ENEMY_HEALTH,
+    fireCooldown: 1,
+    hitFlash: 0,
+    timer: 0,
+    wander: enemyRand() * 100,
+  };
+  placePlaneModel(mesh, enemy.pos, enemy.up, enemy.heading, 0, 0);
+  enemies.push(enemy);
+}
+
+function makeEnemies() {
+  // The first enemy is ahead of where you start, but far enough that you can try the ring
+  // and the balloon in peace before it arrives.
+  const ahead = plane.pos.clone();
+  moveAroundGlobe(ahead, START_HEADING.clone(), 0, 600);
+  addEnemy(ahead.clone().normalize(), GLOBE_RADIUS + 44);
+
+  // The rest are spread around the globe.
+  for (let tries = 0; enemies.length < ENEMY_COUNT && tries < 3000; tries++) {
+    const direction = randomDirection(enemyRand);
+    const spot = direction.clone().multiplyScalar(GLOBE_RADIUS + 45);
+    if (enemies.some((e) => e.pos.distanceTo(spot) < 250)) continue;
+    addEnemy(direction, GLOBE_RADIUS + 30 + enemyRand() * 35);
+  }
+}
+makeEnemies();
+
+function shootDownEnemy(enemy) {
+  enemy.state = 'falling';
+  enemy.timer = 0;
+  shotDown++;
+  shotDownLabel.textContent = shotDown;
+}
+
+function damageEnemy(enemy) {
+  enemy.health--;
+  enemy.hitFlash = 0.12;
+  if (enemy.health <= 0) shootDownEnemy(enemy);
+}
+
+// ---- Health ----
+// The health bar is MAX_HEALTH little blocks. Green ones are lost last, red ones first.
+let health = MAX_HEALTH;
+let gameOver = false;
+const gameOverScreen = document.getElementById('gameOver');
+const healthPips = [];
+for (let i = 0; i < MAX_HEALTH; i++) {
+  const pip = document.createElement('div');
+  pip.className = `pip ${i < MAX_HEALTH / 3 ? 'green' : i < (MAX_HEALTH * 2) / 3 ? 'yellow' : 'red'}`;
+  document.getElementById('healthBar').appendChild(pip);
+  healthPips.push(pip);
+}
+
+function showHealth() {
+  for (let i = 0; i < MAX_HEALTH; i++) healthPips[i].classList.toggle('on', i < health);
+}
+showHealth();
+
+function hitPlayer() {
+  if (gameOver) return;
+  health = Math.max(0, health - 1);
+  showHealth();
+  hurtFlash = 1;
+  if (health === 0) {
+    // Out of health: the plane falls in flames and the game ends.
+    gameOver = true;
+    plane.crashing = true;
+    document.getElementById('finalStats').textContent =
+      `Balloons popped: ${popped}   •   Planes shot down: ${shotDown}`;
+    gameOverScreen.style.display = 'flex';
+  }
+}
+
+// A new enemy arrives somewhere far away from the player.
+function reviveEnemy(enemy) {
+  const direction = randomDirection(enemyRand);
+  while (direction.clone().multiplyScalar(GLOBE_RADIUS + 45).distanceTo(plane.pos) < 300) {
+    direction.copy(randomDirection(enemyRand));
+  }
+  enemy.pos.copy(direction).multiplyScalar(GLOBE_RADIUS + 30 + enemyRand() * 35);
+  enemy.up.copy(direction);
+  enemy.heading.copy(randomDirection(enemyRand));
+  enemy.heading.addScaledVector(enemy.up, -enemy.heading.dot(enemy.up)).normalize();
+  enemy.bank = 0;
+  enemy.pitch = 0;
+  enemy.speed = ENEMY_PATROL_SPEED;
+  enemy.cruise = enemy.pos.length() - GLOBE_RADIUS;
+  enemy.health = ENEMY_HEALTH;
+  enemy.fireCooldown = 1;
+  enemy.state = 'patrol';
+  enemy.mesh.visible = true;
+}
+
+function updateFallingEnemy(enemy, dt) {
+  // It keeps drifting forward, but drops fast and spins.
+  moveAroundGlobe(enemy.pos, enemy.heading, -0.7, enemy.speed * 0.5 * dt);
+  enemy.up.copy(enemy.pos).normalize();
+  enemy.bank += 5 * dt;
+  placePlaneModel(enemy.mesh, enemy.pos, enemy.up, enemy.heading, -0.7, enemy.bank);
+  enemy.fire.visible = true;
+  enemy.fire.scale.setScalar(0.8 + Math.random() * 0.7);
+  enemy.fire.rotation.z += 9 * dt;
+
+  // When it reaches the ground it is gone.
+  if (enemy.pos.length() < GLOBE_RADIUS + groundHeight(enemy.up) + 1) {
+    enemy.mesh.visible = false;
+    enemy.fire.visible = false;
+    enemy.state = 'gone';
+    enemy.timer = 0;
+  }
+}
+
+const toPlayer = new THREE.Vector3();
+const toAim = new THREE.Vector3();
+const wanted = new THREE.Vector3();
+const swingVector = new THREE.Vector3();
+let playerIsChased = false; // true while at least one enemy is chasing the player
+
+function updateEnemies(dt) {
+  playerIsChased = false;
+
+  for (const enemy of enemies) {
+    if (enemy.state === 'gone') {
+      enemy.timer += dt;
+      if (enemy.timer > ENEMY_RESPAWN) reviveEnemy(enemy);
+      continue;
+    }
+
+    // White while it is being hit, normal colours otherwise.
+    enemy.hitFlash -= dt;
+    enemy.mesh.traverse((part) => {
+      if (part.userData.paint) part.material = enemy.hitFlash > 0 ? hitMaterial : part.userData.paint;
+    });
+
+    if (enemy.state === 'falling') {
+      updateFallingEnemy(enemy, dt);
+      continue;
+    }
+
+    // Is the player close enough to chase?
+    toPlayer.copy(plane.pos).sub(enemy.pos);
+    const distance = toPlayer.length();
+    const chasing = !gameOver && (distance < ENEMY_ENGAGE_DISTANCE
+      || (enemy.state === 'chase' && distance < ENEMY_LEAVE_DISTANCE));
+    enemy.state = chasing ? 'chase' : 'patrol';
+    if (chasing) playerIsChased = true;
+    enemy.speed += ((chasing ? ENEMY_CHASE_SPEED : ENEMY_PATROL_SPEED) - enemy.speed) * Math.min(1, 2 * dt);
+
+    // Decide how to bank and how much to climb.
+    let wantedBank;
+    let wantedPitch;
+    if (chasing) {
+      // Aim at where the player will be when a bullet gets there. Flying in a straight line
+      // is therefore risky: you dodge by turning.
+      const flightTime = distance / ENEMY_BULLET_SPEED;
+      aimPoint.copy(plane.pos);
+      aimHeading.copy(plane.heading);
+      moveAroundGlobe(aimPoint, aimHeading, plane.pitch, plane.speed * flightTime);
+      toAim.copy(aimPoint).sub(enemy.pos);
+
+      // Swing the nose round towards that spot.
+      wanted.copy(toAim).addScaledVector(enemy.up, -toAim.dot(enemy.up)).normalize();
+      const swing = Math.atan2(
+        swingVector.crossVectors(enemy.heading, wanted).dot(enemy.up),
+        enemy.heading.dot(wanted),
+      );
+      wantedBank = THREE.MathUtils.clamp(-swing * 1.6, -MAX_BANK, MAX_BANK);
+      wantedPitch = Math.asin(THREE.MathUtils.clamp(toAim.dot(enemy.up) / toAim.length(), -1, 1));
+    } else {
+      // Lazy weaving flight at its own height.
+      enemy.wander += dt;
+      wantedBank = Math.sin(enemy.wander * 0.4) * 0.45;
+      wantedPitch = (enemy.cruise - (enemy.pos.length() - GLOBE_RADIUS)) * 0.03;
+    }
+
+    // Keep a safe distance from the ground and stay under the ceiling.
+    limitPitch(enemy.pos, enemy.up);
+    wantedPitch = THREE.MathUtils.clamp(wantedPitch, lowestPitch, highestPitch);
+
+    // Bank and climb smoothly, turn, and move forward.
+    enemy.bank += (wantedBank - enemy.bank) * Math.min(1, 3 * dt);
+    enemy.pitch += (wantedPitch - enemy.pitch) * Math.min(1, 3 * dt);
+    enemy.heading.applyAxisAngle(enemy.up, -Math.sin(enemy.bank) * ENEMY_TURN_RATE * dt);
+    moveAroundGlobe(enemy.pos, enemy.heading, enemy.pitch, enemy.speed * dt);
+    enemy.up.copy(enemy.pos).normalize();
+    placePlaneModel(enemy.mesh, enemy.pos, enemy.up, enemy.heading, enemy.pitch, enemy.bank);
+    enemy.mesh.userData.propeller.rotation.z += 45 * dt;
+
+    // Open fire when the player is close and in front of the nose.
+    enemy.fireCooldown -= dt;
+    const pointingAtPlayer = chasing && modelFwd.dot(toAim) / toAim.length() > 0.978; // within about 12 degrees
+    if (distance < ENEMY_SHOOT_DISTANCE && enemy.fireCooldown <= 0 && pointingAtPlayer) {
+      fireEnemyBullet(enemy, aimPoint);
+      enemy.fireCooldown = ENEMY_FIRE_INTERVAL;
+    }
+  }
+
+  warningLabel.style.display = playerIsChased ? 'block' : 'none';
+}
+
+// ---- Bullets ----
+// We make a bunch of bullets once and hide them. Firing just makes one visible again.
+const bulletShape = new THREE.BoxGeometry(0.34, 0.34, 5);
+const bulletMaterial = new THREE.MeshBasicMaterial({ color: 0xffc21a });
+const bullets = [];
+for (let i = 0; i < 48; i++) {
+  const mesh = new THREE.Mesh(bulletShape, bulletMaterial);
+  mesh.visible = false;
+  scene.add(mesh);
+  bullets.push({ mesh, from: new THREE.Vector3(), heading: new THREE.Vector3(), pitch: 0, life: 0 });
+}
+let fireCooldown = 0;
+let flashTime = 0;
+const crosshair = document.getElementById('crosshair');
+
+// A little flash of light at the nose each time the guns fire.
+const flash = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.6, 0),
+  new THREE.MeshBasicMaterial({ color: 0xffe680 }),
+);
+flash.scale.set(1, 1, 2.4);
+flash.position.set(0, 0.1, -3.6);
+flash.visible = false;
+plane.mesh.add(flash);
+
+// Enemy bullets are red-orange, so you can tell them apart from your own yellow ones.
+const enemyBulletMaterial = new THREE.MeshBasicMaterial({ color: 0xff5a2a });
+const enemyBullets = [];
+for (let i = 0; i < 30; i++) {
+  const mesh = new THREE.Mesh(bulletShape, enemyBulletMaterial);
+  mesh.visible = false;
+  scene.add(mesh);
+  enemyBullets.push({ mesh, from: new THREE.Vector3(), heading: new THREE.Vector3(), pitch: 0, life: 0 });
+}
+
+function fireEnemyBullet(enemy, target) {
+  const bullet = enemyBullets.find((b) => b.life <= 0);
+  if (!bullet) return;
+
+  // Send the bullet straight at the spot it is aiming for, with a little scatter
+  // so that some shots miss even if you fly in a straight line.
+  const direction = bulletDir.copy(target).sub(enemy.pos);
+  const length = direction.length();
+  direction.multiplyScalar(1 / length);
+  bullet.heading.copy(direction).addScaledVector(enemy.up, -direction.dot(enemy.up)).normalize();
+  bullet.heading.applyAxisAngle(enemy.up, (Math.random() - 0.5) * 0.05);
+  bullet.pitch = Math.asin(THREE.MathUtils.clamp(direction.dot(enemy.up), -1, 1)) + (Math.random() - 0.5) * 0.05;
+  bullet.life = ENEMY_BULLET_LIFETIME;
+  bullet.mesh.position.copy(enemy.pos).addScaledVector(direction, 3.6 * ENEMY_SCALE);
+  bullet.mesh.visible = true;
+}
+
+// ============================================================
+//  CONTROLS
+// ============================================================
+const keys = { up: false, down: false, left: false, right: false, fire: false, faster: false, slower: false };
+const KEY_MAP = {
+  ArrowUp: 'up', KeyW: 'up',
+  ArrowDown: 'down', KeyS: 'down',
+  ArrowLeft: 'left', KeyA: 'left',
+  ArrowRight: 'right', KeyD: 'right',
+  Space: 'fire',
+  KeyB: 'faster',
+  KeyV: 'slower',
+};
+
+window.addEventListener('keydown', (event) => {
+  startMusic(); // browsers only allow sound after a key press or a click
+  if (event.code === 'KeyM' && !event.repeat) toggleMusic(); // M switches the music off or on
+  if (event.code === 'KeyN' && !event.repeat) startLoop(); // one loop per press of N
+  if (event.code === 'KeyR' && gameOver) location.reload();    // fly again after a game over
+  const key = KEY_MAP[event.code];
+  if (!key) return;
+  keys[key] = true;
+  event.preventDefault(); // stop arrow keys from scrolling the page
+});
+window.addEventListener('pointerdown', startMusic);
+window.addEventListener('keyup', (event) => {
+  const key = KEY_MAP[event.code];
+  if (key) keys[key] = false;
+});
+window.addEventListener('blur', () => {
+  for (const name in keys) keys[name] = false; // no stuck keys when you switch windows
+});
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+// ============================================================
+//  MOVING THINGS AROUND (runs every frame)
+// ============================================================
+const fwd = new THREE.Vector3();
+const right = new THREE.Vector3();
+const lookTarget = new THREE.Vector3();
+const aimPoint = new THREE.Vector3();
+const aimHeading = new THREE.Vector3();
+const cameraNose = new THREE.Vector3();
+const cameraTop = new THREE.Vector3();
+const sunDir = new THREE.Vector3(0, 1, 0);
+const sunTarget = new THREE.Vector3();
+const NORTH = new THREE.Vector3(0.3, 0.8, 0.5).normalize();
+
+function updatePlane(dt) {
+  if (plane.crashing) {
+    updateCrash(dt);
+  } else if (plane.looping) {
+    updateLoop(dt);
+  } else if (!gameOver) {
+    updateFlight(dt);
+  }
+
+  // Little moving parts.
+  plane.mesh.userData.propeller.rotation.z += 45 * dt;
+  plane.mesh.userData.scarf.rotation.y = Math.sin(performance.now() / 90) * 0.35;
+}
+
+const loopNose = new THREE.Vector3();
+const loopTop = new THREE.Vector3();
+const loopRight = new THREE.Vector3();
+
+// A ball of fire on your own plane, hidden until it is shot down.
+const planeFire = new THREE.Mesh(
+  new THREE.OctahedronGeometry(1.3, 0),
+  new THREE.MeshBasicMaterial({ color: 0xff8a1e }),
+);
+planeFire.position.set(0, 0.2, -1.4);
+planeFire.visible = false;
+plane.mesh.add(planeFire);
+
+function updateCrash(dt) {
+  // Shot down: the plane drops, spinning, in flames.
+  plane.pitch += (-0.8 - plane.pitch) * Math.min(1, 2 * dt);
+  plane.bank += 5 * dt;
+  moveAroundGlobe(plane.pos, plane.heading, plane.pitch, plane.speed * 0.6 * dt);
+  plane.up.copy(plane.pos).normalize();
+  placePlaneModel(plane.mesh, plane.pos, plane.up, plane.heading, plane.pitch, plane.bank);
+  planeFire.visible = true;
+  planeFire.scale.setScalar(0.8 + Math.random() * 0.7);
+  planeFire.rotation.z += 9 * dt;
+
+  // It has reached the ground: the flight is over.
+  if (plane.pos.length() < GLOBE_RADIUS + groundHeight(plane.up) + 1) {
+    plane.crashing = false;
+    plane.mesh.visible = false;
+  }
+}
+
+function startLoop() {
+  if (plane.looping || gameOver) return; // already looping, or the game has ended
+  plane.looping = true;
+  plane.loopAngle = plane.pitch; // start from however steeply the plane is already climbing or diving
+}
+
+function updateLoop(dt) {
+  // The nose keeps swinging up and over until it has gone all the way round.
+  plane.loopAngle += LOOP_RATE * dt;
+  plane.bank += (0 - plane.bank) * Math.min(1, 6 * dt); // wings level out
+
+  // Which way the nose points, and which way the top of the plane faces, at this point of the loop.
+  const angle = plane.loopAngle;
+  loopNose.copy(plane.heading).multiplyScalar(Math.cos(angle)).addScaledVector(plane.up, Math.sin(angle));
+  loopTop.copy(plane.up).multiplyScalar(Math.cos(angle)).addScaledVector(plane.heading, -Math.sin(angle));
+
+  // Move along the nose. Because the nose keeps turning, the path is a circle.
+  plane.pos.addScaledVector(loopNose, plane.speed * dt);
+  plane.up.copy(plane.pos).normalize();
+  plane.heading.addScaledVector(plane.up, -plane.heading.dot(plane.up)).normalize();
+
+  // Turn the model to match: nose along loopNose, top of the plane along loopTop, rolled by the bank.
+  loopRight.crossVectors(plane.heading, plane.up).normalize();
+  modelBankedUp.copy(loopTop).multiplyScalar(Math.cos(plane.bank)).addScaledVector(loopRight, Math.sin(plane.bank));
+  modelBankedRight.copy(loopRight).multiplyScalar(Math.cos(plane.bank)).addScaledVector(loopTop, -Math.sin(plane.bank));
+  modelBack.copy(loopNose).negate();
+  modelBasis.makeBasis(modelBankedRight, modelBankedUp, modelBack);
+  plane.mesh.quaternion.setFromRotationMatrix(modelBasis);
+  plane.mesh.position.copy(plane.pos);
+
+  // All the way round: back to normal flying.
+  if (plane.loopAngle >= Math.PI * 2) {
+    plane.looping = false;
+    plane.pitch = 0;
+  }
+}
+
+function updateFlight(dt) {
+  const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  const climb = (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
+
+  // Roll towards the wanted angle. Let go of the keys and the plane levels out.
+  plane.bank += (turn * MAX_BANK - plane.bank) * Math.min(1, 4 * dt);
+
+  // Climb or dive, but keep a safe distance from the ground and a ceiling.
+  limitPitch(plane.pos, plane.up);
+  const wantedPitch = THREE.MathUtils.clamp(climb * MAX_PITCH, lowestPitch, highestPitch);
+  plane.pitch += (wantedPitch - plane.pitch) * Math.min(1, 3 * dt);
+
+  // Speed: hold B to go faster or V to slow down. Diving also speeds you up
+  // a little, and climbing slows you down.
+  const throttle = (keys.faster ? 1 : 0) - (keys.slower ? 1 : 0);
+  const wantedSpeed = (throttle > 0 ? BOOST_SPEED : throttle < 0 ? BRAKE_SPEED : PLANE_SPEED)
+    - Math.sin(plane.pitch) * DIVE_BOOST;
+  plane.speed += (THREE.MathUtils.clamp(wantedSpeed, MIN_SPEED, MAX_SPEED) - plane.speed) * Math.min(1, 1.5 * dt);
+
+  // A banked plane turns: roll right and the nose swings right.
+  plane.heading.applyAxisAngle(plane.up, -Math.sin(plane.bank) * TURN_RATE * dt);
+
+  // Move forward along the ground, and up or down if climbing or diving.
+  moveAroundGlobe(plane.pos, plane.heading, plane.pitch, plane.speed * dt);
+
+  // Because the ground curves away, "up" must be worked out again.
+  plane.up.copy(plane.pos).normalize();
+
+  // Turn the model to face the right way: nose forward, rolled by the bank angle.
+  placePlaneModel(plane.mesh, plane.pos, plane.up, plane.heading, plane.pitch, plane.bank);
+  fwd.copy(modelFwd);      // the bullets need to know where the nose points...
+  right.copy(modelRight);  // ...and which way is right
+}
+
+function updateCamera(dt) {
+  // Ease the camera's direction towards the plane's, so turns feel smooth.
+  cameraHeading.lerp(plane.heading, 1 - Math.exp(-4 * dt)).normalize();
+  cameraUp.lerp(plane.up, 1 - Math.exp(-6 * dt)).normalize();
+
+  // Lean the camera a little with the plane's bank (but not while it spins down in flames).
+  right.crossVectors(cameraHeading, cameraUp).normalize();
+  const wantedLean = plane.crashing || gameOver ? 0 : plane.bank * 0.3;
+  cameraLean += (wantedLean - cameraLean) * (1 - Math.exp(-6 * dt));
+  const lean = cameraLean;
+
+  // Going faster pulls the camera back and widens the view, so you can feel the speed.
+  const extraSpeed = plane.speed - PLANE_SPEED;
+  camera.fov = THREE.MathUtils.clamp(60 + extraSpeed * 0.25, 50, 72);
+  camera.updateProjectionMatrix();
+  if (plane.looping) {
+    // Follow the plane round its loop: stay behind its nose and "above" the top of the plane.
+    const angle = plane.loopAngle;
+    cameraNose.copy(cameraHeading).multiplyScalar(Math.cos(angle)).addScaledVector(cameraUp, Math.sin(angle));
+    cameraTop.copy(cameraUp).multiplyScalar(Math.cos(angle)).addScaledVector(cameraHeading, -Math.sin(angle));
+    camera.position.copy(plane.pos)
+      .addScaledVector(cameraNose, -(CAMERA_BACK + extraSpeed * 0.08))
+      .addScaledVector(cameraTop, CAMERA_UP);
+    camera.up.copy(cameraTop).multiplyScalar(Math.cos(lean)).addScaledVector(right, Math.sin(lean));
+    lookTarget.copy(plane.pos).addScaledVector(cameraNose, 20).addScaledVector(cameraTop, -7);
+    camera.lookAt(lookTarget);
+    return;
+  }
+
+  camera.position.copy(plane.pos)
+    .addScaledVector(cameraHeading, -(CAMERA_BACK + extraSpeed * 0.08))
+    .addScaledVector(cameraUp, CAMERA_UP);
+  camera.up.copy(cameraUp).multiplyScalar(Math.cos(lean)).addScaledVector(right, Math.sin(lean));
+
+  // Look at a point on the ground ahead of the plane, so you can see what is coming.
+  lookTarget.copy(plane.pos).addScaledVector(plane.heading, 20).addScaledVector(plane.up, -7);
+  camera.lookAt(lookTarget);
+}
+
+const bulletDir = new THREE.Vector3();
+const bulletAim = new THREE.Vector3();
+
+function updateBullets(dt) {
+  // Hold Space to keep firing. Two guns, so two bullets per shot.
+  fireCooldown -= dt;
+  if (keys.fire && !plane.looping && !gameOver && fireCooldown <= 0) {
+    fireCooldown = FIRE_INTERVAL;
+    flashTime = 0.06;
+    flash.rotation.z = Math.random() * Math.PI;
+    for (const side of [-1, 1]) {
+      const bullet = bullets.find((b) => b.life <= 0);
+      if (!bullet) break;
+      bullet.life = BULLET_LIFETIME;
+      bullet.pitch = plane.pitch;
+      bullet.heading.copy(plane.heading);
+      bullet.mesh.position.copy(plane.pos).addScaledVector(fwd, 3.4).addScaledVector(right, side * 0.55);
+      bullet.mesh.visible = true;
+    }
+  }
+
+  flashTime -= dt;
+  flash.visible = flashTime > 0;
+
+  for (const bullet of bullets) {
+    if (bullet.life <= 0) continue;
+    bullet.life -= dt;
+    bullet.from.copy(bullet.mesh.position);
+    moveAroundGlobe(bullet.mesh.position, bullet.heading, bullet.pitch, BULLET_SPEED * dt);
+
+    // Stop the bullet if it has run out of time or hit the ground.
+    scratchUp.copy(bullet.mesh.position).normalize();
+    if (bullet.mesh.position.length() < GLOBE_RADIUS + groundHeight(scratchUp)) bullet.life = 0;
+
+    // Or if it has hit a balloon...
+    if (bullet.life > 0) {
+      for (const b of balloons) {
+        if (b.state !== 'alive' && b.state !== 'growing') continue;
+        if (passesClose(bullet.from, bullet.mesh.position, b.mesh.position, BALLOON_RADIUS + 0.5)) {
+          popBalloon(b);
+          bullet.life = 0;
+          break;
+        }
+      }
+    }
+
+    // ...or an enemy plane.
+    if (bullet.life > 0) {
+      for (const e of enemies) {
+        if (e.state !== 'patrol' && e.state !== 'chase') continue;
+        if (passesClose(bullet.from, bullet.mesh.position, e.pos, ENEMY_HIT_RADIUS)) {
+          damageEnemy(e);
+          bullet.life = 0;
+          break;
+        }
+      }
+    }
+
+    if (bullet.life <= 0) {
+      bullet.mesh.visible = false;
+      continue;
+    }
+
+    pointBullet(bullet);
+  }
+}
+
+// Makes a bullet point along the way it is flying.
+function pointBullet(bullet) {
+  bulletDir.copy(bullet.heading).multiplyScalar(Math.cos(bullet.pitch))
+    .addScaledVector(scratchUp, Math.sin(bullet.pitch));
+  bulletAim.copy(bullet.mesh.position).add(bulletDir);
+  bullet.mesh.lookAt(bulletAim);
+}
+
+function updateEnemyBullets(dt) {
+  for (const bullet of enemyBullets) {
+    if (bullet.life <= 0) continue;
+    bullet.life -= dt;
+    bullet.from.copy(bullet.mesh.position);
+    moveAroundGlobe(bullet.mesh.position, bullet.heading, bullet.pitch, ENEMY_BULLET_SPEED * dt);
+
+    // Stop the bullet if it has run out of time or hit the ground.
+    scratchUp.copy(bullet.mesh.position).normalize();
+    if (bullet.mesh.position.length() < GLOBE_RADIUS + groundHeight(scratchUp)) bullet.life = 0;
+
+    // Or if it has hit the player.
+    if (bullet.life > 0 && passesClose(bullet.from, bullet.mesh.position, plane.pos, PLAYER_HIT_RADIUS)) {
+      hitPlayer();
+      bullet.life = 0;
+    }
+
+    if (bullet.life <= 0) {
+      bullet.mesh.visible = false;
+      continue;
+    }
+
+    pointBullet(bullet);
+  }
+}
+
+// The crosshair shows where your bullets will be AIM_DISTANCE ahead of the plane.
+function updateCrosshair() {
+  if (plane.looping || gameOver) {
+    crosshair.style.display = 'none'; // no aiming in the middle of a loop, or after a game over
+    return;
+  }
+  aimPoint.copy(plane.pos);
+  aimHeading.copy(plane.heading);
+  moveAroundGlobe(aimPoint, aimHeading, plane.pitch, AIM_DISTANCE);
+
+  // Turn that 3D point into a spot on the screen.
+  camera.updateMatrixWorld();
+  aimPoint.project(camera);
+  const onScreen = aimPoint.z < 1 && Math.abs(aimPoint.x) < 1 && Math.abs(aimPoint.y) < 1;
+  crosshair.style.display = onScreen ? 'block' : 'none';
+  crosshair.style.left = `${((aimPoint.x + 1) / 2) * window.innerWidth}px`;
+  crosshair.style.top = `${((1 - aimPoint.y) / 2) * window.innerHeight}px`;
+}
+
+// ---- Speedometer ----
+// A round dial in the corner of the screen. The needle swings from the bottom-left
+// (0 km/h) over the top to the bottom-right (SPEEDOMETER_MAX).
+const SPEEDOMETER_MAX = 400; // km/h at the far end of the dial
+const KMH = 4;               // one flying unit per second is shown as 4 km/h
+const speedNeedle = document.getElementById('speedNeedle');
+const speedText = document.getElementById('speedText');
+let shownSpeed = -1;
+
+function buildSpeedometer() {
+  const group = document.getElementById('speedTicks');
+  const svg = 'http://www.w3.org/2000/svg';
+  // A point on the dial, given an angle in degrees (0 = straight up, growing clockwise).
+  const point = (degrees, radius) => {
+    const a = THREE.MathUtils.degToRad(degrees);
+    return [100 + Math.sin(a) * radius, 100 - Math.cos(a) * radius];
+  };
+
+  // Three coloured bands: green = slow, yellow = normal, red = fast.
+  const band = (from, to, color) => {
+    const [x1, y1] = point(from, 80);
+    const [x2, y2] = point(to, 80);
+    const arc = document.createElementNS(svg, 'path');
+    arc.setAttribute('d', `M ${x1} ${y1} A 80 80 0 0 1 ${x2} ${y2}`);
+    arc.setAttribute('stroke', color);
+    arc.setAttribute('stroke-width', 12);
+    arc.setAttribute('fill', 'none');
+    group.appendChild(arc);
+  };
+  band(-135, -30, '#6cc24a');
+  band(-30, 60, '#f7b32b');
+  band(60, 135, '#e8443a');
+
+  // A tick mark every 50 km/h.
+  for (let kmh = 0; kmh <= SPEEDOMETER_MAX; kmh += 50) {
+    const angle = -135 + 270 * (kmh / SPEEDOMETER_MAX);
+    const [x1, y1] = point(angle, 60);
+    const [x2, y2] = point(angle, 70);
+    const tick = document.createElementNS(svg, 'line');
+    tick.setAttribute('x1', x1);
+    tick.setAttribute('y1', y1);
+    tick.setAttribute('x2', x2);
+    tick.setAttribute('y2', y2);
+    tick.setAttribute('stroke', '#fff');
+    tick.setAttribute('stroke-width', 3);
+    group.appendChild(tick);
+  }
+}
+buildSpeedometer();
+
+function updateSpeedometer() {
+  const kmh = Math.round(plane.speed * KMH);
+  if (kmh === shownSpeed) return; // nothing changed, no need to touch the page
+  shownSpeed = kmh;
+  const angle = -135 + 270 * Math.min(kmh / SPEEDOMETER_MAX, 1);
+  speedNeedle.setAttribute('transform', `rotate(${angle} 100 100)`);
+  speedText.textContent = kmh;
+}
+
+function updateWorld(dt) {
+  // Clouds drift slowly round the globe.
+  clouds.rotateOnAxis(NORTH, 0.006 * dt);
+
+  // The sun always stays high in the sky above the player, so it is always a bright day.
+  sunTarget.copy(NORTH).addScaledVector(plane.up, -NORTH.dot(plane.up));
+  if (sunTarget.lengthSq() < 0.0001) sunTarget.set(1, 0, 0);
+  sunTarget.normalize().multiplyScalar(0.6).addScaledVector(plane.up, 0.8).normalize();
+  sunDir.lerp(sunTarget, 1 - Math.exp(-2 * dt)).normalize();
+  sun.position.copy(plane.pos).addScaledVector(sunDir, 200);
+  sun.target.position.copy(plane.pos);
+  skyLight.position.copy(plane.up);
+
+  // The sky ball follows the camera and knows which way is up.
+  sky.position.copy(camera.position);
+  sky.material.uniforms.up.value.copy(cameraUp);
+  sky.material.uniforms.sunDir.value.copy(sunDir);
+
+  // Put the shadow on the ground right under the plane.
+  let ground = groundHeight(plane.up);
+  for (let i = 0; i < 4; i++) {
+    const angle = (i / 4) * Math.PI * 2;
+    const around = new THREE.Vector3().copy(plane.up)
+      .addScaledVector(right, Math.cos(angle) * 0.012)
+      .addScaledVector(plane.heading, Math.sin(angle) * 0.012)
+      .normalize();
+    ground = Math.max(ground, groundHeight(around));
+  }
+  shadow.position.copy(plane.up).multiplyScalar(GLOBE_RADIUS + ground + 0.7);
+  shadow.quaternion.setFromUnitVectors(FORWARD, plane.up);
+  shadow.visible = plane.mesh.visible; // no shadow once the plane has crashed
+}
+
+// ============================================================
+//  MUSIC
+//  A fast battle march with drums, played by the browser's built-in synthesiser,
+//  so there is no music file to download. It plays all the time.
+//  Browsers only allow sound after you press a key or click, so the music starts
+//  the first time you do that. Press M to switch it off or on.
+// ============================================================
+const NOTE_NUMBERS = { C: 0, 'C#': 1, Db: 1, D: 2, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, Bb: 10, B: 11 };
+
+// Turns a note name like 'A4' into how many times per second it vibrates (A4 = 440).
+function noteFrequency(name) {
+  const [, letter, octave] = /^([A-G][b#]?)(\d)$/.exec(name);
+  return 440 * 2 ** ((NOTE_NUMBERS[letter] - 9) / 12 + (Number(octave) - 4));
+}
+
+// ---- The battle music ----
+// A fast march in a minor key: 168 beats a minute, 4 beats to the bar.
+// One line per bar: [bass root, bass fifth, chord notes, melody notes].
+// A melody note is [note name, how many beats it lasts].
+const BATTLE_BEAT = 60 / 168;
+const BATTLE_BEATS_PER_BAR = 4;
+const BATTLE_SONG = [
+  // first half
+  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['A4', 0.5], ['C5', 0.5], ['E5', 1], ['C5', 0.5], ['E5', 0.5], ['A5', 1]]],
+  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['G5', 0.5], ['E5', 0.5], ['C5', 1], ['E5', 1], ['A4', 1]]],
+  ['F2', 'C3', ['A3', 'C4', 'F4'],   [['F4', 0.5], ['A4', 0.5], ['C5', 1], ['A4', 0.5], ['C5', 0.5], ['F5', 1]]],
+  ['G2', 'D3', ['G3', 'B3', 'D4'],   [['G5', 1], ['D5', 1], ['B4', 1], ['D5', 1]]],
+  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['A4', 0.5], ['C5', 0.5], ['E5', 1], ['C5', 0.5], ['E5', 0.5], ['A5', 1]]],
+  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['G5', 0.5], ['E5', 0.5], ['C5', 1], ['E5', 1], ['A4', 1]]],
+  ['F2', 'C3', ['A3', 'C4', 'F4'],   [['F5', 1], ['E5', 0.5], ['D5', 0.5], ['C5', 1], ['A4', 1]]],
+  ['E2', 'B2', ['G#3', 'B3', 'D4'],  [['B4', 1], ['D5', 1], ['E5', 1], ['G#5', 1]]],
+  // second half
+  ['D3', 'A2', ['A3', 'D4', 'F4'],   [['D5', 0.5], ['F5', 0.5], ['A5', 1], ['F5', 0.5], ['A5', 0.5], ['D6', 1]]],
+  ['D3', 'A2', ['A3', 'D4', 'F4'],   [['C6', 1], ['A5', 1], ['F5', 1], ['D5', 1]]],
+  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['E5', 0.5], ['A5', 0.5], ['C6', 1], ['A5', 0.5], ['E5', 0.5], ['C5', 1]]],
+  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['A4', 1], ['C5', 1], ['E5', 1], ['A5', 1]]],
+  ['F2', 'C3', ['A3', 'C4', 'F4'],   [['F5', 0.5], ['A5', 0.5], ['C6', 1], ['A5', 1], ['F5', 1]]],
+  ['G2', 'D3', ['G3', 'B3', 'D4'],   [['G5', 1], ['B5', 1], ['D6', 1], ['B5', 1]]],
+  ['E2', 'B2', ['G#3', 'B3', 'D4'],  [['E5', 0.5], ['G#5', 0.5], ['B5', 1], ['D6', 1], ['B5', 0.5], ['G#5', 0.5]]],
+  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['A5', 2], ['E5', 1], ['A4', 1]]],
+];
+
+let audio = null;       // the browser's sound engine (made on the first key press)
+let musicOutput = null; // every note is plugged into this
+let noiseBuffer = null; // one second of hiss, used to make the drums
+let musicOn = true;
+let nextBarTime = 0;    // when the next bar of the tune should start
+let nextBar = 0;        // which bar comes next
+const musicLabel = document.getElementById('music');
+
+function startMusic() {
+  if (audio) return; // already started
+  const SoundEngine = window.AudioContext || window.webkitAudioContext;
+  if (!SoundEngine) return; // this browser cannot play sound
+  audio = new SoundEngine();
+
+  // A volume knob for the whole tune, and a filter that makes it soft.
+  const master = audio.createGain();
+  master.gain.value = 0.6;
+  const soften = audio.createBiquadFilter();
+  soften.type = 'lowpass';
+  soften.frequency.value = 3200;
+  musicOutput = audio.createGain();
+  musicOutput.connect(soften).connect(master).connect(audio.destination);
+
+  // A little echo makes it sound like it is played in a room.
+  const echo = audio.createConvolver();
+  const echoLength = Math.floor(audio.sampleRate * 1.8);
+  const echoShape = audio.createBuffer(2, echoLength, audio.sampleRate);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = echoShape.getChannelData(channel);
+    for (let i = 0; i < echoLength; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / echoLength) ** 3;
+    }
+  }
+  echo.buffer = echoShape;
+  const echoVolume = audio.createGain();
+  echoVolume.gain.value = 0.25;
+  musicOutput.connect(echo).connect(echoVolume).connect(master);
+
+  // One second of random hiss. The drums are made from short bursts of it.
+  noiseBuffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  const hiss = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < hiss.length; i++) hiss[i] = Math.random() * 2 - 1;
+
+  nextBarTime = audio.currentTime + 0.1;
+  setInterval(scheduleMusic, 100);
+}
+
+// Plays one note: it fades in quickly, holds, then fades out.
+function playNote(frequency, startTime, duration, wave, volume) {
+  const oscillator = audio.createOscillator();
+  const loudness = audio.createGain();
+  oscillator.type = wave;
+  oscillator.frequency.value = frequency;
+  loudness.gain.setValueAtTime(0, startTime);
+  loudness.gain.linearRampToValueAtTime(volume, startTime + 0.02);
+  loudness.gain.setValueAtTime(volume, startTime + Math.max(duration - 0.08, 0.03));
+  loudness.gain.linearRampToValueAtTime(0, startTime + duration);
+  oscillator.connect(loudness).connect(musicOutput);
+  oscillator.start(startTime);
+  oscillator.stop(startTime + duration + 0.02);
+}
+
+// The drums of the battle music.
+//   'thump'  = a bass drum: a low note that quickly drops in pitch
+//   'rattle' = a snare drum: a short burst of hiss
+//   'tick'   = a hi-hat: a very short, very quiet burst of hiss
+function playDrum(kind, time) {
+  if (kind === 'thump') {
+    const oscillator = audio.createOscillator();
+    const loudness = audio.createGain();
+    oscillator.frequency.setValueAtTime(140, time);
+    oscillator.frequency.exponentialRampToValueAtTime(45, time + 0.12);
+    loudness.gain.setValueAtTime(0.3, time);
+    loudness.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
+    oscillator.connect(loudness).connect(musicOutput);
+    oscillator.start(time);
+    oscillator.stop(time + 0.2);
+    return;
+  }
+
+  const burst = audio.createBufferSource();
+  burst.buffer = noiseBuffer;
+  const filter = audio.createBiquadFilter();
+  filter.type = kind === 'rattle' ? 'bandpass' : 'highpass';
+  filter.frequency.value = kind === 'rattle' ? 1800 : 7000;
+  const loudness = audio.createGain();
+  const length = kind === 'rattle' ? 0.14 : 0.04;
+  loudness.gain.setValueAtTime(kind === 'rattle' ? 0.12 : 0.035, time);
+  loudness.gain.exponentialRampToValueAtTime(0.001, time + length);
+  burst.connect(filter).connect(loudness).connect(musicOutput);
+  burst.start(time, Math.random() * 0.5); // start somewhere different each time, so it does not sound the same
+  burst.stop(time + length + 0.02);
+}
+
+// Plays one bar of the battle music: a fast march with drums.
+function playBattleBar([root, fifth, chord, melody], time) {
+  const halfBeat = BATTLE_BEAT / 2;
+
+  // The bass plays eight quick notes per bar: mostly the root, with the fifth twice.
+  for (let i = 0; i < 8; i++) {
+    const name = i === 3 || i === 7 ? fifth : root;
+    playNote(noteFrequency(name), time + i * halfBeat, halfBeat * 0.6, 'sawtooth', 0.06);
+  }
+
+  // Short chord stabs on beats 2 and 4.
+  for (const beat of [1, 3]) {
+    for (const name of chord) {
+      playNote(noteFrequency(name), time + beat * BATTLE_BEAT, BATTLE_BEAT * 0.35, 'triangle', 0.05);
+    }
+  }
+
+  // The melody on top.
+  let noteTime = time;
+  for (const [name, beats] of melody) {
+    playNote(noteFrequency(name), noteTime, beats * BATTLE_BEAT * 0.9, 'sawtooth', 0.055);
+    noteTime += beats * BATTLE_BEAT;
+  }
+
+  // Drums: thump on beats 1 and 3, rattle on beats 2 and 4, a tick on every half beat.
+  playDrum('thump', time);
+  playDrum('rattle', time + BATTLE_BEAT);
+  playDrum('thump', time + 2 * BATTLE_BEAT);
+  playDrum('rattle', time + 3 * BATTLE_BEAT);
+  for (let i = 0; i < 8; i++) playDrum('tick', time + i * halfBeat);
+}
+
+// Books the next bars of the tune into the sound engine, just before they are needed.
+function scheduleMusic() {
+  if (!audio || audio.state !== 'running') return;
+  if (nextBarTime < audio.currentTime - 0.2) nextBarTime = audio.currentTime + 0.1; // we fell behind: skip ahead
+
+  while (nextBarTime < audio.currentTime + 0.5) {
+    try {
+      playBattleBar(BATTLE_SONG[nextBar], nextBarTime);
+    } finally {
+      // Move on to the next bar even if a note went wrong, so one bad note cannot jam the music.
+      nextBarTime += BATTLE_BEATS_PER_BAR * BATTLE_BEAT;
+      nextBar = (nextBar + 1) % BATTLE_SONG.length;
+    }
+  }
+}
+
+function toggleMusic() {
+  musicOn = !musicOn;
+  if (audio) musicOutput.gain.setTargetAtTime(musicOn ? 1 : 0, audio.currentTime, 0.05);
+  musicLabel.textContent = musicOn ? '♪ Music: on (M)' : '♪ Music: off (M)';
+}
+
+// No music while the tab is in the background.
+document.addEventListener('visibilitychange', () => {
+  if (!audio) return;
+  if (document.hidden) audio.suspend();
+  else audio.resume();
+});
+
+// ============================================================
+//  THE GAME LOOP
+// ============================================================
+function update(dt) {
+  plane.prevPos.copy(plane.pos);
+  updatePlane(dt);
+  updateBullets(dt);
+  updateRings(dt);
+  updateEnemies(dt);
+  updateEnemyBullets(dt);
+  updateBalloons(dt);
+  updateCamera(dt);
+  updateCrosshair();
+  updateSpeedometer();
+  updateWorld(dt);
+
+  // The red "you have been hit" glow fades away.
+  hurtFlash = Math.max(0, hurtFlash - dt * 2.5);
+  hurtOverlay.style.opacity = hurtFlash * 0.6;
+}
+
+let lastTime = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  // How much time passed since the last frame (capped, so a hiccup never causes a big jump).
+  const dt = Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
+  lastTime = now;
+  update(dt);
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(animate);
+
+// Handy for poking around in the browser console.
+window.skyAces = {
+  plane, keys, scene, camera, renderer, groundHeight, balloons, bullets, rings, enemies, enemyBullets,
+  get health() { return health; },
+  music: {
+    noteFrequency,
+    get started() { return audio !== null; },
+    get state() { return audio ? audio.state : 'not started'; },
+    get time() { return audio ? audio.currentTime : 0; },
+    get bar() { return nextBar; },
+    get on() { return musicOn; },
+  },
+};

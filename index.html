@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sky Aces</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #8fd0f5;
+      font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
+    }
+    canvas {
+      display: block;
+    }
+    #hud {
+      position: fixed;
+      top: 14px;
+      left: 18px;
+      color: #fff;
+      font-size: 22px;
+      font-weight: bold;
+      text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+    }
+    #music {
+      position: fixed;
+      top: 14px;
+      right: 18px;
+      color: #fff;
+      font-size: 16px;
+      font-weight: bold;
+      text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+    }
+    #health {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    #health .label {
+      font-size: 18px;
+    }
+    #healthBar {
+      display: flex;
+      gap: 3px;
+    }
+    .pip {
+      width: 11px;
+      height: 18px;
+      border-radius: 3px;
+      background: rgba(20, 40, 70, 0.45);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+    }
+    .pip.on.green { background: #6cc24a; }
+    .pip.on.yellow { background: #f7b32b; }
+    .pip.on.red { background: #e8443a; }
+    #gameOver {
+      position: fixed;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(10, 20, 40, 0.45);
+      color: #fff;
+      text-align: center;
+      pointer-events: none;
+    }
+    #gameOver .title {
+      font-size: 76px;
+      font-weight: bold;
+      letter-spacing: 4px;
+      text-shadow: 0 5px 0 rgba(0, 0, 0, 0.4);
+    }
+    #gameOver .sub {
+      margin-top: 14px;
+      font-size: 26px;
+      font-weight: bold;
+      text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
+    }
+    #gameOver .stats {
+      margin-top: 22px;
+      font-size: 20px;
+      font-weight: bold;
+      text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
+    }
+    #warning {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      padding: 6px 18px;
+      border-radius: 999px;
+      background: rgba(205, 45, 45, 0.85);
+      color: #fff;
+      font-size: 16px;
+      font-weight: bold;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    #hurt {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(ellipse at center, rgba(255, 40, 40, 0) 45%, rgba(255, 40, 40, 0.85) 100%);
+      opacity: 0;
+      pointer-events: none;
+    }
+    #crosshair {
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 26px;
+      height: 26px;
+      margin: -13px 0 0 -13px;
+      border: 2px solid rgba(255, 255, 255, 0.95);
+      border-radius: 50%;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+    }
+    #crosshair::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 4px;
+      height: 4px;
+      margin: -2px 0 0 -2px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+    }
+    #speedometer {
+      position: fixed;
+      left: 18px;
+      bottom: 18px;
+      width: 150px;
+      height: 150px;
+      pointer-events: none;
+    }
+    #speedometer svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #speedText {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 100px;
+      text-align: center;
+      color: #fff;
+      font-size: 25px;
+      font-weight: bold;
+      text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
+    }
+    #speedUnit {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 127px;
+      text-align: center;
+      color: #fff;
+      font-size: 12px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      opacity: 0.85;
+    }
+    #hint {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(20, 40, 70, 0.45);
+      color: #fff;
+      font-size: 15px;
+      font-weight: bold;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div>Rings flown through: <span id="rings">0</span></div>
+    <div>Balloons popped: <span id="popped">0</span></div>
+    <div>Planes shot down: <span id="shotDown">0</span></div>
+    <div id="health">
+      <span class="label">Health</span>
+      <div id="healthBar"></div>
+    </div>
+  </div>
+  <div id="gameOver">
+    <div class="title">GAME OVER</div>
+    <div class="sub">Press R to fly again</div>
+    <div class="stats" id="finalStats"></div>
+  </div>
+  <div id="speedometer">
+    <svg viewBox="0 0 200 200">
+      <circle cx="100" cy="100" r="94" fill="rgba(20, 40, 70, 0.55)" stroke="#fff" stroke-width="4"/>
+      <g id="speedTicks"></g>
+      <line id="speedNeedle" x1="100" y1="100" x2="100" y2="26" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="100" cy="100" r="10" fill="#fff"/>
+    </svg>
+    <div id="speedText">240</div>
+    <div id="speedUnit">km/h</div>
+  </div>
+  <div id="music">♪ Music: on (M)</div>
+  <div id="warning">Enemy plane is chasing you!</div>
+  <div id="hurt"></div>
+  <div id="crosshair"></div>
+  <div id="hint">W/S or ↑/↓ : climb &amp; dive &nbsp;&bull;&nbsp; A/D or ←/→ : turn &nbsp;&bull;&nbsp; V/B : slower / faster &nbsp;&bull;&nbsp; Space : shoot &nbsp;&bull;&nbsp; N : loop</div>
+
+  <!-- The game code lives in game.js. "module" lets it load the three.js library. -->
+  <script type="module" src="game.js"></script>
+</body>
+</html>

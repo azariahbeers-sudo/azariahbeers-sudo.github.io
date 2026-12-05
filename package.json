@@ -1,0 +1,9 @@
+{
+  "name": "sky-aces",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sky Aces - a small WWII flying game around a little globe",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
