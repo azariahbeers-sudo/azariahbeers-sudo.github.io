@@ -381,6 +381,7 @@ function makePlane(colors, wingCount) {
   const dark = flatMaterial(colors.engine);
   const wood = flatMaterial(colors.propeller);
   const leather = flatMaterial(colors.pilot);
+  plane.userData.paintMaterial = paint; // remembered so the colour can be changed later (multiplayer)
 
   // Fuselage: a six-sided tube, fat at the nose and thin at the tail.
   const bodyShape = new THREE.CylinderGeometry(0.62, 0.22, 5.2, 6);
@@ -992,15 +993,8 @@ function changeTime(seconds) {
   timePop.classList.add('show');
 }
 
-function startMode(chosen) {
-  if (!inMenu) return;
-  mode = chosen;
-  inMenu = false;
-  document.body.classList.remove('menu');
-  document.body.classList.toggle('arcade', mode === 'arcade');
-  menuScreen.style.display = 'none';
-
-  // Put the plane back where the game starts.
+// Puts the plane back where the game starts.
+function resetPlane() {
   plane.pos.copy(START_UP).multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE);
   plane.prevPos.copy(plane.pos);
   plane.up.copy(START_UP);
@@ -1008,9 +1002,20 @@ function startMode(chosen) {
   plane.bank = 0;
   plane.pitch = 0;
   plane.speed = PLANE_SPEED;
+  plane.looping = false;
   cameraHeading.copy(plane.heading);
   cameraUp.copy(plane.up);
   for (const ring of rings) ring.lastSide = null;
+}
+
+function startMode(chosen) {
+  if (!inMenu || (chosen !== 'arcade' && chosen !== 'free')) return;
+  mode = chosen;
+  inMenu = false;
+  document.body.classList.remove('menu');
+  document.body.classList.toggle('arcade', mode === 'arcade');
+  menuScreen.style.display = 'none';
+  resetPlane();
 
   if (mode === 'arcade') {
     timeLeft = ARCADE_START_TIME;
@@ -1041,7 +1046,7 @@ function endGame(title) {
 }
 
 // Click or tap a mode button to start. (The keys 1 and 2 are handled in CONTROLS.)
-for (const button of document.querySelectorAll('.modeButton')) {
+for (const button of document.querySelectorAll('.modeButton[data-mode]')) {
   button.addEventListener('click', () => startMode(button.dataset.mode));
 }
 
@@ -1092,6 +1097,7 @@ let playerIsChased = false; // true while at least one enemy is chasing the play
 
 function updateEnemies(dt) {
   playerIsChased = false;
+  if (multiplayer) return; // no computer enemies in a multiplayer game
 
   for (const enemy of enemies) {
     if (enemy.state === 'gone') {
@@ -1251,6 +1257,7 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'Digit1' || event.code === 'Numpad1') startMode('arcade');
     if (event.code === 'Digit2' || event.code === 'Numpad2') startMode('free');
   }
+  if (event.code === 'Escape' && multiplayer) location.reload(); // leave the multiplayer game
   if (event.code === 'KeyM' && !event.repeat) toggleMusic(); // M switches the music off or on
   if (event.code === 'KeyN' && !event.repeat) startLoop(); // one loop per press of N
   if (event.code === 'KeyR' && gameOver) location.reload();    // fly again after a game over
@@ -1430,6 +1437,473 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
 });
+
+// ============================================================
+//  MULTIPLAYER
+//  The game talks to the server over a WebSocket: a link that stays open both ways.
+//  Every player sends where their plane is 20 times a second, and the server
+//  passes it on to everyone else. The server also keeps health and scores.
+// ============================================================
+const RESPAWN_SECONDS = 5;          // must be the same as RESPAWN_SECONDS in server.js
+const MULTIPLAYER_HIT_RADIUS = 5.5; // how close a bullet must pass to hit another player
+const NAME_TAG_HEIGHT = 5;          // how far above a plane its name floats
+
+let socket = null;           // the link to the multiplayer server
+let serverReachable = false; // true once the server has said hello
+let multiplayer = false;     // true while flying in a multiplayer game
+let myId = null;
+let myName = 'Pilot';
+let myColor = 0xd8232a;
+let stateTimer = 0;
+let chosenColor = null;     // the colour picked on the lobby screen
+let noticeTimer = null;
+let planeColors = [];       // the colours the server allows
+const takenColors = new Set();   // colours other players are using
+const remotePlayers = new Map(); // the other players' planes, by id
+
+const multiplayerButton = document.getElementById('multiplayerButton');
+const multiplayerStatus = document.getElementById('multiplayerStatus');
+const lobby = document.getElementById('lobby');
+const nameInput = document.getElementById('nameInput');
+const colorChoices = document.getElementById('colorChoices');
+const lobbyInfo = document.getElementById('lobbyInfo');
+const lobbyMessage = document.getElementById('lobbyMessage');
+const scoreboard = document.getElementById('scoreboard');
+const killsLabel = document.getElementById('kills');
+const notice = document.getElementById('notice');
+const finder = document.getElementById('finder');
+const finderArrow = document.getElementById('finderArrow');
+const finderText = document.getElementById('finderText');
+
+function createNameTag(text) {
+  const tag = document.createElement('div');
+  tag.className = 'nameTag';
+  tag.textContent = text;
+  tag.style.display = 'none';
+  document.body.appendChild(tag);
+  return tag;
+}
+const myNameTag = createNameTag('');
+
+// ---- The link to the server ----
+function connectToServer() {
+  if (socket) return; // already trying, or connected
+  try {
+    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  } catch {
+    return; // this browser cannot make the link
+  }
+  socket.addEventListener('message', (event) => {
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return; // not something we understand
+    }
+    handleServerMessage(message);
+  });
+  socket.addEventListener('close', () => {
+    socket = null;
+    serverReachable = false;
+    multiplayerButton.disabled = true;
+    multiplayerStatus.textContent = 'no multiplayer server here';
+    if (multiplayer) location.reload(); // the game cannot go on without the server
+  });
+}
+
+function send(message) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false; // no link right now
+  socket.send(JSON.stringify(message));
+  return true;
+}
+
+function handleServerMessage(message) {
+  const lobbyOpen = lobby.style.display === 'flex';
+  switch (message.t) {
+    case 'hello': // the server is there: switch the menu button on
+      serverReachable = true;
+      planeColors = message.colors;
+      multiplayerButton.disabled = false;
+      multiplayerStatus.textContent = '';
+      takenColors.clear();
+      for (const other of message.players) takenColors.add(other.color);
+      if (lobbyOpen) drawColorChoices();
+      break;
+    case 'joined':
+      if (message.id === myId) break; // that was me
+      takenColors.add(message.color);
+      if (multiplayer) addRemotePlayer(message);
+      else if (lobbyOpen) drawColorChoices();
+      break;
+    case 'left':
+      takenColors.delete(message.color);
+      if (multiplayer) removeRemotePlayer(message.id);
+      else if (lobbyOpen) drawColorChoices();
+      break;
+    case 'welcome':
+      startMultiplayer(message);
+      break;
+    case 'error':
+      lobbyMessage.textContent = message.message;
+      break;
+    case 's':
+      if (multiplayer) updateRemoteState(message);
+      break;
+    case 'hit':
+      if (multiplayer && message.id === myId) onHit(message);
+      break;
+    case 'destroyed':
+      if (multiplayer) onDestroyed(message);
+      break;
+    case 'respawn':
+      if (multiplayer) onRespawn(message);
+      break;
+    default:
+      break;
+  }
+}
+
+// ---- The lobby: pick a name and a colour ----
+function showLobby() {
+  if (!serverReachable || !inMenu) return;
+  menuScreen.style.display = 'none';
+  lobby.style.display = 'flex';
+  lobbyMessage.textContent = '';
+  drawColorChoices();
+}
+
+function hideLobby() {
+  lobby.style.display = 'none';
+  menuScreen.style.display = 'flex';
+}
+
+function drawColorChoices() {
+  // Make sure something is selected that nobody else is using.
+  if (chosenColor === null || takenColors.has(chosenColor)) {
+    chosenColor = planeColors.find((color) => !takenColors.has(color)) ?? null;
+  }
+  colorChoices.textContent = '';
+  for (const color of planeColors) {
+    const swatch = document.createElement('button');
+    swatch.className = 'colorChoice';
+    swatch.style.background = `#${color.toString(16).padStart(6, '0')}`;
+    swatch.disabled = takenColors.has(color);
+    swatch.setAttribute('aria-label', `colour ${color.toString(16)}`);
+    if (color === chosenColor) swatch.classList.add('chosen');
+    swatch.addEventListener('click', () => {
+      chosenColor = color;
+      drawColorChoices();
+    });
+    colorChoices.appendChild(swatch);
+  }
+  lobbyInfo.textContent = `${takenColors.size} of ${planeColors.length} colours in use`;
+  document.getElementById('lobbyFly').disabled = chosenColor === null;
+}
+
+multiplayerButton.addEventListener('click', showLobby);
+document.getElementById('lobbyBack').addEventListener('click', hideLobby);
+document.getElementById('lobbyFly').addEventListener('click', () => {
+  if (chosenColor === null) return;
+  lobbyMessage.textContent = '';
+  const sent = send({ t: 'join', name: nameInput.value, color: chosenColor });
+  if (!sent) lobbyMessage.textContent = 'Lost the connection to the server. Go back and try again.';
+});
+document.getElementById('leaveButton').addEventListener('click', () => location.reload());
+
+// ---- Starting a multiplayer game ----
+function startMultiplayer(welcome) {
+  myId = welcome.id;
+  myName = welcome.name;
+  myColor = welcome.color;
+  multiplayer = true;
+  inMenu = false;
+  plane.mesh.userData.paintMaterial.color.set(myColor); // paint your plane
+  myNameTag.textContent = myName;
+  lobby.style.display = 'none';
+  document.body.classList.remove('menu');
+  document.body.classList.add('multiplayer');
+  for (const enemy of enemies) enemy.mesh.visible = false; // no computer enemies here
+  resetPlane();
+  for (const info of welcome.players) {
+    if (info.id !== myId) addRemotePlayer(info);
+  }
+  updateScoreboard(welcome.players.map((info) => [info.id, info.score]));
+  notice.style.display = 'none';
+}
+
+function showNotice(text, seconds) {
+  notice.textContent = text;
+  notice.style.display = 'block';
+  clearTimeout(noticeTimer);
+  if (seconds) noticeTimer = setTimeout(() => { notice.style.display = 'none'; }, seconds * 1000);
+}
+
+// The server says one of my bullets has hit you.
+function onHit(message) {
+  health = message.health;
+  showHealth();
+  hurtFlash = 1;
+  if (health > 0) return;
+
+  // Shot down: the plane falls in flames. The server sends 'respawn' after a few seconds.
+  plane.crashing = true;
+  const shooter = remotePlayers.get(message.by);
+  showNotice(`Shot down by ${shooter ? shooter.name : 'another pilot'} — back in ${RESPAWN_SECONDS} seconds`);
+}
+
+// The server says a player has been shot down (maybe you, maybe someone else).
+function onDestroyed(message) {
+  updateScoreboard(message.scores);
+  const other = remotePlayers.get(message.id);
+  if (!other) return; // that was me, and I already know
+  other.falling = true;
+  other.down = false;
+  other.fallTime = 0;
+  if (message.by === myId) showNotice(`You shot down ${other.name}!`, 2.5);
+}
+
+// The server says a shot-down player may fly again.
+function onRespawn(message) {
+  updateScoreboard(message.scores);
+  if (message.id !== myId) {
+    const other = remotePlayers.get(message.id);
+    if (other) {
+      other.falling = false;
+      other.down = false;
+      other.hasState = false; // hidden until its next position arrives
+    }
+    return;
+  }
+  health = message.health;
+  showHealth();
+  plane.crashing = false;
+  plane.down = false;
+  plane.mesh.visible = true;
+  planeFire.visible = false;
+  spawnAwayFromOthers();
+  notice.style.display = 'none';
+}
+
+// Puts the plane somewhere new, far away from every other player, so nobody
+// respawns right in front of an enemy.
+function spawnAwayFromOthers() {
+  const spot = new THREE.Vector3();
+  let direction = randomDirection(Math.random);
+  for (let tries = 0; tries < 60; tries++) {
+    spot.copy(direction).multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE);
+    let crowded = false;
+    for (const other of remotePlayers.values()) {
+      if (other.hasState && other.pos.distanceTo(spot) < 300) crowded = true;
+    }
+    if (!crowded) break;
+    direction = randomDirection(Math.random);
+  }
+  plane.pos.copy(spot);
+  plane.prevPos.copy(spot);
+  plane.up.copy(direction);
+  plane.heading.copy(randomDirection(Math.random));
+  plane.heading.addScaledVector(plane.up, -plane.heading.dot(plane.up)).normalize();
+  plane.bank = 0;
+  plane.pitch = 0;
+  plane.speed = PLANE_SPEED;
+  plane.looping = false;
+  cameraHeading.copy(plane.heading);
+  cameraUp.copy(plane.up);
+}
+
+// The list of players and their scores, top right.
+function updateScoreboard(scores) {
+  const rows = scores.map(([id, score]) => ({
+    id,
+    score,
+    name: id === myId ? myName : (remotePlayers.get(id)?.name ?? 'Pilot'),
+  }));
+  rows.sort((a, b) => b.score - a.score);
+  scoreboard.textContent = '';
+  for (const row of rows) {
+    const line = document.createElement('div');
+    line.textContent = `${row.name}  ${row.score}`; // plain text, so a name can never be mistaken for HTML
+    if (row.id === myId) line.className = 'me';
+    scoreboard.appendChild(line);
+  }
+  const mine = rows.find((row) => row.id === myId);
+  killsLabel.textContent = mine ? mine.score : 0;
+}
+
+// ---- The other players' planes ----
+function addRemotePlayer(info) {
+  if (remotePlayers.has(info.id)) return;
+  const mesh = makePlane({ ...FOKKER_COLORS, body: info.color }, 3);
+  const fire = new THREE.Mesh(new THREE.OctahedronGeometry(1.3, 0), fireMaterial);
+  fire.position.set(0, 0.2, -1.4);
+  fire.visible = false;
+  mesh.add(fire);
+  mesh.visible = false; // shown once we know where it is
+  scene.add(mesh);
+  remotePlayers.set(info.id, {
+    id: info.id,
+    name: info.name,
+    color: info.color,
+    mesh,
+    fire,
+    tag: createNameTag(info.name),
+    // where we draw it now, and where the server last said it is
+    pos: new THREE.Vector3(),
+    up: new THREE.Vector3(0, 1, 0),
+    heading: new THREE.Vector3(1, 0, 0),
+    bank: 0,
+    pitch: 0,
+    targetPos: new THREE.Vector3(),
+    targetUp: new THREE.Vector3(0, 1, 0),
+    targetHeading: new THREE.Vector3(1, 0, 0),
+    targetBank: 0,
+    targetPitch: 0,
+    hasState: false, // have we received a position yet?
+    falling: false,  // shot down, dropping out of the sky
+    down: false,     // has reached the ground
+    fallTime: 0,
+  });
+}
+
+function removeRemotePlayer(id) {
+  const other = remotePlayers.get(id);
+  if (!other) return;
+  scene.remove(other.mesh);
+  other.tag.remove();
+  remotePlayers.delete(id);
+}
+
+function updateRemoteState(message) {
+  const other = remotePlayers.get(message.id);
+  if (!other) return;
+  if (!other.hasState) {
+    // The very first position: start exactly there instead of gliding in from nowhere.
+    other.pos.fromArray(message.p);
+    other.up.fromArray(message.u);
+    other.heading.fromArray(message.h);
+    other.bank = message.b;
+    other.pitch = message.c;
+    other.hasState = true;
+  }
+  other.targetPos.fromArray(message.p);
+  other.targetUp.fromArray(message.u);
+  other.targetHeading.fromArray(message.h);
+  other.targetBank = message.b;
+  other.targetPitch = message.c;
+}
+
+// Puts a name tag on the screen just above a plane, or hides it.
+const tagPoint = new THREE.Vector3();
+function placeNameTag(tag, pos, up, show) {
+  tagPoint.copy(pos).addScaledVector(up, NAME_TAG_HEIGHT).project(camera);
+  const onScreen = show && tagPoint.z < 1 && Math.abs(tagPoint.x) < 1 && Math.abs(tagPoint.y) < 1;
+  tag.style.display = onScreen ? 'block' : 'none';
+  if (!onScreen) return;
+  tag.style.left = `${((tagPoint.x + 1) / 2) * window.innerWidth}px`;
+  tag.style.top = `${((1 - tagPoint.y) / 2) * window.innerHeight}px`;
+}
+
+function updateRemotePlayers(dt) {
+  camera.updateMatrixWorld();
+  const ease = 1 - Math.exp(-16 * dt); // how quickly each plane catches up with its newest position
+  for (const other of remotePlayers.values()) {
+    if (!other.hasState || other.down) {
+      other.mesh.visible = false;
+      placeNameTag(other.tag, other.pos, other.up, false);
+      continue;
+    }
+
+    other.pos.lerp(other.targetPos, ease);
+    other.up.lerp(other.targetUp, ease).normalize();
+    other.heading.lerp(other.targetHeading, ease).normalize();
+    other.bank += (other.targetBank - other.bank) * ease;
+    other.pitch += (other.targetPitch - other.pitch) * ease;
+
+    if (other.falling) {
+      // Shot down: it drops, spinning, in flames.
+      other.fallTime += dt;
+      other.pos.addScaledVector(other.heading, 20 * dt).addScaledVector(other.up, -30 * dt);
+      other.bank += 5 * dt;
+      other.fire.visible = true;
+      other.fire.rotation.z += 9 * dt;
+      if (other.pos.length() < GLOBE_RADIUS + groundHeight(other.up) + 1) other.down = true;
+    }
+
+    other.mesh.visible = true;
+    placePlaneModel(other.mesh, other.pos, other.up, other.heading, other.pitch, other.bank);
+    placeNameTag(other.tag, other.pos, other.up, !other.falling);
+  }
+  placeNameTag(myNameTag, plane.pos, plane.up, !plane.crashing && !plane.down);
+}
+
+// Tells the server where my plane is (20 times a second).
+function sendMyState(dt) {
+  stateTimer += dt;
+  if (stateTimer < 0.05) return;
+  stateTimer = 0;
+  const round = (value) => Math.round(value * 100) / 100;
+  const vector = (v) => [round(v.x), round(v.y), round(v.z)];
+  send({
+    t: 's',
+    p: vector(plane.pos),
+    u: vector(plane.up),
+    h: vector(plane.heading),
+    b: round(plane.bank),
+    c: round(plane.pitch),
+    a: plane.crashing || plane.down ? 0 : 1,
+  });
+}
+
+// An arrow on the edge of the screen that points to the nearest other player,
+// so you can find each other.
+const finderPoint = new THREE.Vector3();
+function updateFinder() {
+  let nearest = null;
+  let nearestDistance = Infinity;
+  for (const other of remotePlayers.values()) {
+    if (!other.hasState || other.falling || other.down) continue;
+    const distance = other.pos.distanceTo(plane.pos);
+    if (distance < nearestDistance) {
+      nearest = other;
+      nearestDistance = distance;
+    }
+  }
+  if (!nearest) {
+    finder.style.display = 'none';
+    return;
+  }
+
+  // Where is that plane on the screen? x = right, y = up, both from -1 to 1.
+  finderPoint.copy(nearest.pos).applyMatrix4(camera.matrixWorldInverse);
+  const inFront = finderPoint.z < 0;
+  const depth = inFront ? -finderPoint.z : 1;
+  const zoom = camera.projectionMatrix.elements[5];
+  const x = (finderPoint.x * zoom) / camera.aspect / depth;
+  const y = (finderPoint.y * zoom) / depth;
+  if (inFront && Math.abs(x) < 0.92 && Math.abs(y) < 0.9) {
+    finder.style.display = 'none'; // on screen already: the name tag is enough
+    return;
+  }
+
+  // Off screen: put the arrow on the screen edge, in the direction of the plane.
+  const length = Math.hypot(x, y) || 1;
+  const dx = x / length;
+  const dy = y / length;
+  const halfWidth = window.innerWidth / 2 - 50;
+  const halfHeight = window.innerHeight / 2 - 50;
+  const reach = Math.min(halfWidth / Math.abs(dx || 1e-9), halfHeight / Math.abs(dy || 1e-9));
+  finder.style.left = `${window.innerWidth / 2 + dx * reach}px`;
+  finder.style.top = `${window.innerHeight / 2 - dy * reach}px`;
+  finderArrow.style.transform = `rotate(${Math.atan2(dx, dy)}rad)`;
+  finderText.textContent = `${nearest.name} ${Math.round(nearestDistance)} m`;
+  finder.style.display = 'block';
+}
+
+// Try to reach the server straight away, and again every 5 seconds until it answers.
+connectToServer();
+setInterval(() => {
+  if (!socket) connectToServer();
+}, 5000);
 
 // ============================================================
 //  MOVING THINGS AROUND (runs every frame)
@@ -1657,6 +2131,18 @@ function updateBullets(dt) {
       }
     }
 
+    // ...or another player (multiplayer).
+    if (multiplayer && bullet.life > 0) {
+      for (const other of remotePlayers.values()) {
+        if (!other.hasState || other.falling || other.down) continue;
+        if (passesClose(bullet.from, bullet.mesh.position, other.pos, MULTIPLAYER_HIT_RADIUS)) {
+          send({ t: 'hit', target: other.id });
+          bullet.life = 0;
+          break;
+        }
+      }
+    }
+
     if (bullet.life <= 0) {
       bullet.mesh.visible = false;
       continue;
@@ -1675,6 +2161,7 @@ function pointBullet(bullet) {
 }
 
 function updateEnemyBullets(dt) {
+  if (multiplayer) return;
   for (const bullet of enemyBullets) {
     if (bullet.life <= 0) continue;
     bullet.life -= dt;
@@ -2037,6 +2524,12 @@ function update(dt) {
   updateSpeedometer();
   updateWorld(dt);
 
+  if (multiplayer) {
+    sendMyState(dt);
+    updateRemotePlayers(dt);
+    updateFinder();
+  }
+
   // The red "you have been hit" glow fades away.
   hurtFlash = Math.max(0, hurtFlash - dt * 2.5);
   hurtOverlay.style.opacity = hurtFlash * 0.6;
@@ -2063,6 +2556,14 @@ window.skyAces = {
   get timeLeft() { return timeLeft; },
   set timeLeft(seconds) { timeLeft = seconds; }, // handy for testing from the browser console
   startMode,
+  get multiplayer() { return multiplayer; },
+  get socket() { return socket; },
+  get serverReachable() { return serverReachable; },
+  get myId() { return myId; },
+  get myName() { return myName; },
+  get myColor() { return myColor; },
+  remotePlayers,
+  send,
   music: {
     noteFrequency,
     get started() { return audio !== null; },
