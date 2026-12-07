@@ -61,6 +61,16 @@ const ENEMY_BULLET_LIFETIME = 1.0;
 const ENEMY_RESPAWN = 15;          // seconds until a shot-down enemy is replaced
 const PLAYER_HIT_RADIUS = 3;       // enemy bullets must come this close to hit you
 
+// Arcade mode: race the clock for points.
+const ARCADE_START_TIME = 60; // seconds on the clock when an arcade game starts
+const RING_TIME = 5;          // seconds a ring adds
+const BALLOON_TIME = 3;       // seconds a popped balloon adds
+const ENEMY_TIME = 8;         // seconds a shot-down enemy adds
+const HIT_TIME = 3;           // seconds a hit costs
+const RING_POINTS = 100;
+const BALLOON_POINTS = 50;
+const ENEMY_POINTS = 300;
+
 const SKY_TOP = 0x2f7fe0;      // blue at the top of the sky
 const SKY_HORIZON = 0xd4f0ff;  // pale blue near the horizon
 
@@ -585,6 +595,7 @@ const plane = {
   looping: false,   // true while doing a loop-the-loop
   loopAngle: 0,     // how far round the loop the nose has swung (0 to 2 * PI)
   crashing: false,  // true after the last hit, while the plane falls in flames
+  down: false,       // true once the crashed plane has reached the ground
 };
 scene.add(plane.mesh);
 
@@ -640,6 +651,7 @@ function popBalloon(balloon) {
   balloon.timer = 0;
   popped++;
   poppedLabel.textContent = popped;
+  reward(BALLOON_POINTS, BALLOON_TIME);
 }
 
 function updateBalloons(dt) {
@@ -786,6 +798,10 @@ function updateRings(dt) {
     // Did the plane pass through the flat face of the ring during this frame?
     // `side` says how far in front of (+) or behind (-) the face the plane is.
     const side = ringSide.copy(plane.pos).sub(ring.position).dot(ring.facing);
+    if (inMenu || gameOver) { // nothing counts while the menu is showing, or after the game has ended
+      ring.lastSide = side;
+      continue;
+    }
     if (ring.lastSide !== null && side !== 0 && Math.sign(side) !== Math.sign(ring.lastSide)) {
       // Find the spot where the plane crossed the face, and check it is inside the hole.
       const t = ring.lastSide / (ring.lastSide - side);
@@ -795,6 +811,7 @@ function updateRings(dt) {
         ring.timer = 0;
         ringsFlown++;
         ringsLabel.textContent = ringsFlown;
+        reward(RING_POINTS, RING_TIME);
         heal(2); // flying through a ring mends the plane a little
       }
     }
@@ -876,6 +893,7 @@ function shootDownEnemy(enemy) {
   enemy.timer = 0;
   shotDown++;
   shotDownLabel.textContent = shotDown;
+  reward(ENEMY_POINTS, ENEMY_TIME);
 }
 
 function damageEnemy(enemy) {
@@ -905,7 +923,7 @@ showHealth();
 // Mends the plane. Flying through a ring gives back 2 health.
 const healthBar = document.getElementById('healthBar');
 function heal(amount) {
-  if (gameOver) return;
+  if (gameOver || inMenu) return;
   health = Math.min(MAX_HEALTH, health + amount);
   showHealth();
   healthBar.classList.remove('heal-flash'); // restart the little "pop" animation
@@ -914,18 +932,117 @@ function heal(amount) {
 }
 
 function hitPlayer() {
-  if (gameOver) return;
+  if (gameOver || inMenu) return;
   health = Math.max(0, health - 1);
   showHealth();
   hurtFlash = 1;
+  if (mode === 'arcade') changeTime(-HIT_TIME);
   if (health === 0) {
     // Out of health: the plane falls in flames and the game ends.
-    gameOver = true;
     plane.crashing = true;
-    document.getElementById('finalStats').textContent =
-      `Balloons popped: ${popped}   •   Planes shot down: ${shotDown}`;
-    gameOverScreen.style.display = 'flex';
+    endGame('GAME OVER');
   }
+}
+
+// ---- Game modes ----
+// The game starts on a menu with two modes:
+//   'free'   free flight: no clock
+//   'arcade' race the clock: rings, balloons and enemies add time and points, hits cost time
+let inMenu = true; // true while the menu is showing
+let mode = 'free';
+let timeLeft = 0;  // seconds on the clock (arcade only)
+let score = 0;
+let bestScore = 0;
+try {
+  bestScore = Number(localStorage.getItem('skyAcesBest')) || 0;
+} catch {
+  // this browser does not allow saving: the best score then only lasts until the page closes
+}
+
+const menuScreen = document.getElementById('menu');
+const scoreLabel = document.getElementById('score');
+const timeLabel = document.getElementById('time');
+const timePop = document.getElementById('timePop');
+let shownTime = '';
+
+function showTime() {
+  const seconds = Math.ceil(timeLeft);
+  const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  if (text === shownTime) return; // nothing changed
+  shownTime = text;
+  timeLabel.textContent = text;
+  timeLabel.classList.toggle('low', timeLeft <= 10);
+}
+
+// Arcade mode only: adds points and seconds to the clock, with a little "+5s" popping up.
+function reward(points, seconds) {
+  if (mode !== 'arcade' || inMenu || gameOver) return;
+  score += points;
+  scoreLabel.textContent = score;
+  changeTime(seconds);
+}
+
+function changeTime(seconds) {
+  timeLeft = Math.max(0, timeLeft + seconds);
+  showTime();
+  timePop.textContent = `${seconds > 0 ? '+' : '-'}${Math.abs(seconds)}s`;
+  timePop.classList.toggle('negative', seconds < 0);
+  timePop.classList.remove('show'); // restart the pop animation
+  void timePop.offsetWidth;
+  timePop.classList.add('show');
+}
+
+function startMode(chosen) {
+  if (!inMenu) return;
+  mode = chosen;
+  inMenu = false;
+  document.body.classList.remove('menu');
+  document.body.classList.toggle('arcade', mode === 'arcade');
+  menuScreen.style.display = 'none';
+
+  // Put the plane back where the game starts.
+  plane.pos.copy(START_UP).multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE);
+  plane.prevPos.copy(plane.pos);
+  plane.up.copy(START_UP);
+  plane.heading.copy(START_HEADING);
+  plane.bank = 0;
+  plane.pitch = 0;
+  plane.speed = PLANE_SPEED;
+  cameraHeading.copy(plane.heading);
+  cameraUp.copy(plane.up);
+  for (const ring of rings) ring.lastSide = null;
+
+  if (mode === 'arcade') {
+    timeLeft = ARCADE_START_TIME;
+    score = 0;
+    scoreLabel.textContent = score;
+    showTime();
+  }
+}
+
+function endGame(title) {
+  if (gameOver) return;
+  gameOver = true;
+  document.getElementById('gameOverTitle').textContent = title;
+  let stats = `Rings: ${ringsFlown} &nbsp;&bull;&nbsp; Balloons popped: ${popped} &nbsp;&bull;&nbsp; Planes shot down: ${shotDown}`;
+  if (mode === 'arcade') {
+    if (score > bestScore) {
+      bestScore = score;
+      try {
+        localStorage.setItem('skyAcesBest', String(bestScore));
+      } catch {
+        // could not save: never mind
+      }
+    }
+    stats = `Score: ${score} &nbsp;&bull;&nbsp; Best: ${bestScore}<br>${stats}`;
+  }
+  document.getElementById('finalStats').innerHTML = stats;
+  gameOverScreen.style.display = 'flex';
+}
+
+// Click or tap a mode button to start. (The keys 1 and 2 are handled in CONTROLS.)
+for (const button of document.querySelectorAll('.modeButton')) {
+  button.addEventListener('click', () => startMode(button.dataset.mode));
 }
 
 // A new enemy arrives somewhere far away from the player.
@@ -997,7 +1114,7 @@ function updateEnemies(dt) {
     // Is the player close enough to chase?
     toPlayer.copy(plane.pos).sub(enemy.pos);
     const distance = toPlayer.length();
-    const chasing = !gameOver && (distance < ENEMY_ENGAGE_DISTANCE
+    const chasing = !gameOver && !inMenu && (distance < ENEMY_ENGAGE_DISTANCE
       || (enemy.state === 'chase' && distance < ENEMY_LEAVE_DISTANCE));
     enemy.state = chasing ? 'chase' : 'patrol';
     if (chasing) playerIsChased = true;
@@ -1130,6 +1247,10 @@ const KEY_MAP = {
 
 window.addEventListener('keydown', (event) => {
   startMusic(); // browsers only allow sound after a key press or a click
+  if (inMenu) { // on the menu, 1 starts arcade and 2 starts free flight
+    if (event.code === 'Digit1' || event.code === 'Numpad1') startMode('arcade');
+    if (event.code === 'Digit2' || event.code === 'Numpad2') startMode('free');
+  }
   if (event.code === 'KeyM' && !event.repeat) toggleMusic(); // M switches the music off or on
   if (event.code === 'KeyN' && !event.repeat) startLoop(); // one loop per press of N
   if (event.code === 'KeyR' && gameOver) location.reload();    // fly again after a game over
@@ -1150,7 +1271,7 @@ window.addEventListener('contextmenu', (event) => event.preventDefault()); // no
 
 // ---- Gamepad ----
 const pad = { turn: 0, climb: 0, fire: false, faster: false, slower: false, loop: false, start: false };
-const padWas = { loop: false, start: false }; // what was pressed last frame, so one press counts once
+const padWas = { loop: false, start: false, fire: false, slower: false }; // what was pressed last frame, so one press counts once
 
 // Ignores a stick that is only slightly off-centre, so the plane does not drift on its own.
 function stick(value) {
@@ -1281,17 +1402,27 @@ const input = { turn: 0, climb: 0, fire: false, faster: false, slower: false };
 function readInput() {
   readGamepad();
   const clamp = THREE.MathUtils.clamp;
-  input.turn = clamp((keys.right ? 1 : 0) - (keys.left ? 1 : 0) + pad.turn + touch.turn, -1, 1);
-  input.climb = clamp((keys.up ? 1 : 0) - (keys.down ? 1 : 0) + pad.climb + touch.climb, -1, 1);
-  input.fire = keys.fire || pad.fire || touch.fire;
-  input.faster = keys.faster || pad.faster || touch.faster;
-  input.slower = keys.slower || pad.slower || touch.slower;
+  const playing = !inMenu && !gameOver; // no flying while the menu or the game-over screen is showing
+  input.turn = playing ? clamp((keys.right ? 1 : 0) - (keys.left ? 1 : 0) + pad.turn + touch.turn, -1, 1) : 0;
+  input.climb = playing ? clamp((keys.up ? 1 : 0) - (keys.down ? 1 : 0) + pad.climb + touch.climb, -1, 1) : 0;
+  input.fire = playing && (keys.fire || pad.fire || touch.fire);
+  input.faster = playing && (keys.faster || pad.faster || touch.faster);
+  input.slower = playing && (keys.slower || pad.slower || touch.slower);
 
-  // Buttons that act once per press: B does a loop, Start restarts after a game over.
+  // Buttons that act once per press: B does a loop, Start goes back to the menu after a game over.
   if (pad.loop && !padWas.loop) startLoop();
   if (pad.start && !padWas.start && gameOver) location.reload();
+
+  // On the menu, A picks arcade and X picks free flight.
+  if (inMenu) {
+    if (pad.fire && !padWas.fire) startMode('arcade');
+    if (pad.slower && !padWas.slower) startMode('free');
+  }
+
   padWas.loop = pad.loop;
   padWas.start = pad.start;
+  padWas.fire = pad.fire;
+  padWas.slower = pad.slower;
 }
 
 window.addEventListener('resize', () => {
@@ -1317,10 +1448,10 @@ const NORTH = new THREE.Vector3(0.3, 0.8, 0.5).normalize();
 function updatePlane(dt) {
   if (plane.crashing) {
     updateCrash(dt);
-  } else if (plane.looping) {
-    updateLoop(dt);
-  } else if (!gameOver) {
-    updateFlight(dt);
+  } else if (!plane.down) {
+    // After a game over the plane keeps gliding straight on, with nobody at the controls.
+    if (plane.looping) updateLoop(dt);
+    else updateFlight(dt);
   }
 
   // Little moving parts.
@@ -1355,12 +1486,13 @@ function updateCrash(dt) {
   // It has reached the ground: the flight is over.
   if (plane.pos.length() < GLOBE_RADIUS + groundHeight(plane.up) + 1) {
     plane.crashing = false;
+    plane.down = true;
     plane.mesh.visible = false;
   }
 }
 
 function startLoop() {
-  if (plane.looping || gameOver) return; // already looping, or the game has ended
+  if (plane.looping || gameOver || inMenu) return; // already looping, or not flying right now
   plane.looping = true;
   plane.loopAngle = plane.pitch; // start from however steeply the plane is already climbing or diving
 }
@@ -1570,8 +1702,8 @@ function updateEnemyBullets(dt) {
 
 // The crosshair shows where your bullets will be AIM_DISTANCE ahead of the plane.
 function updateCrosshair() {
-  if (plane.looping || gameOver) {
-    crosshair.style.display = 'none'; // no aiming in the middle of a loop, or after a game over
+  if (plane.looping || gameOver || inMenu) {
+    crosshair.style.display = 'none'; // no aiming in the middle of a loop, on the menu, or after a game over
     return;
   }
   aimPoint.copy(plane.pos);
@@ -1882,6 +2014,17 @@ document.addEventListener('visibilitychange', () => {
 // ============================================================
 function update(dt) {
   readInput();
+
+  // Arcade mode: the clock counts down, and the game ends when it reaches zero.
+  if (mode === 'arcade' && !inMenu && !gameOver) {
+    timeLeft -= dt;
+    if (timeLeft <= 0) {
+      timeLeft = 0;
+      endGame("TIME'S UP!");
+    }
+    showTime();
+  }
+
   plane.prevPos.copy(plane.pos);
   updatePlane(dt);
   updateBullets(dt);
@@ -1914,6 +2057,12 @@ requestAnimationFrame(animate);
 window.skyAces = {
   plane, keys, input, touch, pad, scene, camera, renderer, groundHeight, balloons, bullets, rings, enemies, enemyBullets,
   get health() { return health; },
+  get inMenu() { return inMenu; },
+  get mode() { return mode; },
+  get score() { return score; },
+  get timeLeft() { return timeLeft; },
+  set timeLeft(seconds) { timeLeft = seconds; }, // handy for testing from the browser console
+  startMode,
   music: {
     noteFrequency,
     get started() { return audio !== null; },
