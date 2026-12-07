@@ -795,6 +795,7 @@ function updateRings(dt) {
         ring.timer = 0;
         ringsFlown++;
         ringsLabel.textContent = ringsFlown;
+        heal(2); // flying through a ring mends the plane a little
       }
     }
     ring.lastSide = side;
@@ -900,6 +901,17 @@ function showHealth() {
   for (let i = 0; i < MAX_HEALTH; i++) healthPips[i].classList.toggle('on', i < health);
 }
 showHealth();
+
+// Mends the plane. Flying through a ring gives back 2 health.
+const healthBar = document.getElementById('healthBar');
+function heal(amount) {
+  if (gameOver) return;
+  health = Math.min(MAX_HEALTH, health + amount);
+  showHealth();
+  healthBar.classList.remove('heal-flash'); // restart the little "pop" animation
+  void healthBar.offsetWidth;                // (a trick that makes the browser notice the change)
+  healthBar.classList.add('heal-flash');
+}
 
 function hitPlayer() {
   if (gameOver) return;
@@ -1097,7 +1109,14 @@ function fireEnemyBullet(enemy, target) {
 
 // ============================================================
 //  CONTROLS
+//  Three ways to fly: keyboard, gamepad and touch screen. They all feed the
+//  same `input` values, which the plane reads every frame:
+//    turn   -1 (left) to +1 (right)
+//    climb  -1 (dive) to +1 (climb)
+//    fire, faster, slower
 // ============================================================
+
+// ---- Keyboard ----
 const keys = { up: false, down: false, left: false, right: false, fire: false, faster: false, slower: false };
 const KEY_MAP = {
   ArrowUp: 'up', KeyW: 'up',
@@ -1119,7 +1138,6 @@ window.addEventListener('keydown', (event) => {
   keys[key] = true;
   event.preventDefault(); // stop arrow keys from scrolling the page
 });
-window.addEventListener('pointerdown', startMusic);
 window.addEventListener('keyup', (event) => {
   const key = KEY_MAP[event.code];
   if (key) keys[key] = false;
@@ -1127,6 +1145,154 @@ window.addEventListener('keyup', (event) => {
 window.addEventListener('blur', () => {
   for (const name in keys) keys[name] = false; // no stuck keys when you switch windows
 });
+window.addEventListener('pointerdown', startMusic);
+window.addEventListener('contextmenu', (event) => event.preventDefault()); // no menus on a long press
+
+// ---- Gamepad ----
+const pad = { turn: 0, climb: 0, fire: false, faster: false, slower: false, loop: false, start: false };
+const padWas = { loop: false, start: false }; // what was pressed last frame, so one press counts once
+
+// Ignores a stick that is only slightly off-centre, so the plane does not drift on its own.
+function stick(value) {
+  return Math.abs(value) < 0.18 ? 0 : value;
+}
+
+function readGamepad() {
+  pad.turn = 0;
+  pad.climb = 0;
+  pad.fire = false;
+  pad.faster = false;
+  pad.slower = false;
+  pad.loop = false;
+  pad.start = false;
+
+  const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gamepad of gamepads) {
+    if (!gamepad || !gamepad.connected) continue;
+    const pressed = (number) => !!(gamepad.buttons[number] && gamepad.buttons[number].pressed);
+    pad.turn = stick(gamepad.axes[0] || 0) + (pressed(15) ? 1 : 0) - (pressed(14) ? 1 : 0); // left stick, or arrow pad
+    pad.climb = -stick(gamepad.axes[1] || 0) + (pressed(12) ? 1 : 0) - (pressed(13) ? 1 : 0);
+    pad.fire = pressed(0) || pressed(7);   // A, or the right trigger
+    pad.loop = pressed(1);                 // B
+    pad.faster = pressed(3) || pressed(5); // Y, or the right bumper
+    pad.slower = pressed(2) || pressed(4); // X, or the left bumper
+    pad.start = pressed(9);                // Start
+
+    // Try to switch the sound on (some browsers do not allow this until a key or click).
+    if (pad.fire || pad.loop || pad.faster || pad.slower) {
+      startMusic();
+      if (audio && audio.state === 'suspended') audio.resume();
+    }
+    return; // only the first connected gamepad is used
+  }
+}
+
+// ---- Touch screen ----
+// On a phone or tablet the left side of the screen is a floating joystick: put a
+// thumb down anywhere there and drag. The buttons on the right are FIRE, LOOP, FAST and SLOW.
+const touch = { turn: 0, climb: 0, fire: false, faster: false, slower: false };
+const stickZone = document.getElementById('stickZone');
+const stickBase = document.getElementById('stickBase');
+const stickKnob = document.getElementById('stickKnob');
+const STICK_RADIUS = 60; // how far the thumb must move for full deflection, in pixels
+let stickPointer = null; // the finger that is steering
+let stickStartX = 0;
+let stickStartY = 0;
+
+function showTouchControls() {
+  document.body.classList.add('touch');
+}
+if (window.matchMedia('(pointer: coarse)').matches) showTouchControls(); // phones and tablets
+window.addEventListener('touchstart', showTouchControls, { once: true }); // or any other touch screen
+
+stickZone.addEventListener('pointerdown', (event) => {
+  if (stickPointer !== null) return; // one finger steers
+  stickPointer = event.pointerId;
+  stickStartX = event.clientX;
+  stickStartY = event.clientY;
+  stickBase.style.left = `${stickStartX}px`; // the joystick appears under the thumb
+  stickBase.style.top = `${stickStartY}px`;
+  try {
+    stickZone.setPointerCapture(event.pointerId);
+  } catch {
+    // not a real finger: nothing to capture
+  }
+  event.preventDefault();
+});
+
+stickZone.addEventListener('pointermove', (event) => {
+  if (event.pointerId !== stickPointer) return;
+  let dx = event.clientX - stickStartX;
+  let dy = event.clientY - stickStartY;
+  const length = Math.hypot(dx, dy);
+  if (length > STICK_RADIUS) { // keep the knob inside the circle
+    dx *= STICK_RADIUS / length;
+    dy *= STICK_RADIUS / length;
+  }
+  touch.turn = dx / STICK_RADIUS;
+  touch.climb = -dy / STICK_RADIUS; // thumb up = climb
+  stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+});
+
+function releaseStick(event) {
+  if (event.pointerId !== stickPointer) return;
+  stickPointer = null;
+  touch.turn = 0;
+  touch.climb = 0;
+  stickKnob.style.transform = 'translate(0px, 0px)';
+  stickBase.style.left = ''; // back to its resting place
+  stickBase.style.top = '';
+}
+stickZone.addEventListener('pointerup', releaseStick);
+stickZone.addEventListener('pointercancel', releaseStick);
+
+// The on-screen buttons.
+for (const button of document.querySelectorAll('.touchButton[data-key]')) {
+  const key = button.dataset.key; // 'fire', 'faster' or 'slower'
+  button.addEventListener('pointerdown', (event) => {
+    touch[key] = true;
+    button.classList.add('down');
+    event.preventDefault();
+  });
+  const release = () => {
+    touch[key] = false;
+    button.classList.remove('down');
+  };
+  button.addEventListener('pointerup', release);
+  button.addEventListener('pointercancel', release);
+  button.addEventListener('pointerleave', release);
+}
+document.getElementById('btnLoop').addEventListener('pointerdown', () => startLoop());
+document.getElementById('btnFullscreen').addEventListener('pointerdown', toggleFullscreen);
+document.getElementById('gameOver').addEventListener('click', () => { if (gameOver) location.reload(); });
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen();
+  } else if (document.documentElement.requestFullscreen) {
+    const request = document.documentElement.requestFullscreen();
+    if (request && request.catch) request.catch(() => {}); // not allowed right now: never mind
+  }
+}
+
+// ---- Everything together ----
+const input = { turn: 0, climb: 0, fire: false, faster: false, slower: false };
+
+function readInput() {
+  readGamepad();
+  const clamp = THREE.MathUtils.clamp;
+  input.turn = clamp((keys.right ? 1 : 0) - (keys.left ? 1 : 0) + pad.turn + touch.turn, -1, 1);
+  input.climb = clamp((keys.up ? 1 : 0) - (keys.down ? 1 : 0) + pad.climb + touch.climb, -1, 1);
+  input.fire = keys.fire || pad.fire || touch.fire;
+  input.faster = keys.faster || pad.faster || touch.faster;
+  input.slower = keys.slower || pad.slower || touch.slower;
+
+  // Buttons that act once per press: B does a loop, Start restarts after a game over.
+  if (pad.loop && !padWas.loop) startLoop();
+  if (pad.start && !padWas.start && gameOver) location.reload();
+  padWas.loop = pad.loop;
+  padWas.start = pad.start;
+}
 
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -1231,20 +1397,18 @@ function updateLoop(dt) {
 }
 
 function updateFlight(dt) {
-  const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-  const climb = (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
 
   // Roll towards the wanted angle. Let go of the keys and the plane levels out.
-  plane.bank += (turn * MAX_BANK - plane.bank) * Math.min(1, 4 * dt);
+  plane.bank += (input.turn * MAX_BANK - plane.bank) * Math.min(1, 4 * dt);
 
   // Climb or dive, but keep a safe distance from the ground and a ceiling.
   limitPitch(plane.pos, plane.up);
-  const wantedPitch = THREE.MathUtils.clamp(climb * MAX_PITCH, lowestPitch, highestPitch);
+  const wantedPitch = THREE.MathUtils.clamp(input.climb * MAX_PITCH, lowestPitch, highestPitch);
   plane.pitch += (wantedPitch - plane.pitch) * Math.min(1, 3 * dt);
 
   // Speed: hold B to go faster or V to slow down. Diving also speeds you up
   // a little, and climbing slows you down.
-  const throttle = (keys.faster ? 1 : 0) - (keys.slower ? 1 : 0);
+  const throttle = (input.faster ? 1 : 0) - (input.slower ? 1 : 0);
   const wantedSpeed = (throttle > 0 ? BOOST_SPEED : throttle < 0 ? BRAKE_SPEED : PLANE_SPEED)
     - Math.sin(plane.pitch) * DIVE_BOOST;
   plane.speed += (THREE.MathUtils.clamp(wantedSpeed, MIN_SPEED, MAX_SPEED) - plane.speed) * Math.min(1, 1.5 * dt);
@@ -1309,7 +1473,7 @@ const bulletAim = new THREE.Vector3();
 function updateBullets(dt) {
   // Hold Space to keep firing. Two guns, so two bullets per shot.
   fireCooldown -= dt;
-  if (keys.fire && !plane.looping && !gameOver && fireCooldown <= 0) {
+  if (input.fire && !plane.looping && !gameOver && fireCooldown <= 0) {
     fireCooldown = FIRE_INTERVAL;
     flashTime = 0.06;
     flash.rotation.z = Math.random() * Math.PI;
@@ -1702,8 +1866,9 @@ function scheduleMusic() {
 function toggleMusic() {
   musicOn = !musicOn;
   if (audio) musicOutput.gain.setTargetAtTime(musicOn ? 1 : 0, audio.currentTime, 0.05);
-  musicLabel.textContent = musicOn ? '♪ Music: on (M)' : '♪ Music: off (M)';
+  musicLabel.firstChild.textContent = musicOn ? '♪ Music: on' : '♪ Music: off'; // the "(M)" part is a separate element
 }
+musicLabel.addEventListener('click', toggleMusic); // on a touch screen, tap the label to switch the music
 
 // No music while the tab is in the background.
 document.addEventListener('visibilitychange', () => {
@@ -1716,6 +1881,7 @@ document.addEventListener('visibilitychange', () => {
 //  THE GAME LOOP
 // ============================================================
 function update(dt) {
+  readInput();
   plane.prevPos.copy(plane.pos);
   updatePlane(dt);
   updateBullets(dt);
@@ -1746,7 +1912,7 @@ requestAnimationFrame(animate);
 
 // Handy for poking around in the browser console.
 window.skyAces = {
-  plane, keys, scene, camera, renderer, groundHeight, balloons, bullets, rings, enemies, enemyBullets,
+  plane, keys, input, touch, pad, scene, camera, renderer, groundHeight, balloons, bullets, rings, enemies, enemyBullets,
   get health() { return health; },
   music: {
     noteFrequency,

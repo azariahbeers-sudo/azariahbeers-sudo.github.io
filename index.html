@@ -11,6 +11,12 @@
       overflow: hidden;
       background: #8fd0f5;
       font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
+      /* On a touch screen: no scrolling, no pinch-zooming, no text selection while playing. */
+      touch-action: none;
+      overscroll-behavior: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
     }
     canvas {
       display: block;
@@ -20,7 +26,7 @@
       top: 14px;
       left: 18px;
       color: #fff;
-      font-size: 22px;
+      font-size: clamp(13px, 4.4vh, 22px);
       font-weight: bold;
       text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
       pointer-events: none;
@@ -30,7 +36,7 @@
       top: 14px;
       right: 18px;
       color: #fff;
-      font-size: 16px;
+      font-size: clamp(12px, 4vh, 16px);
       font-weight: bold;
       text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
       pointer-events: none;
@@ -42,18 +48,25 @@
       margin-top: 10px;
     }
     #health .label {
-      font-size: 18px;
+      font-size: 0.82em;
     }
     #healthBar {
       display: flex;
       gap: 3px;
     }
     .pip {
-      width: 11px;
-      height: 18px;
+      width: clamp(7px, 2.8vh, 11px);
+      height: clamp(11px, 4.6vh, 18px);
       border-radius: 3px;
       background: rgba(20, 40, 70, 0.45);
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+    }
+    #healthBar.heal-flash {
+      animation: heal-pop 0.45s ease-out;
+    }
+    @keyframes heal-pop {
+      0% { transform: scale(1.25); filter: brightness(1.8); }
+      100% { transform: scale(1); filter: brightness(1); }
     }
     .pip.on.green { background: #6cc24a; }
     .pip.on.yellow { background: #f7b32b; }
@@ -68,23 +81,24 @@
       background: rgba(10, 20, 40, 0.45);
       color: #fff;
       text-align: center;
-      pointer-events: none;
+      pointer-events: auto;
+      cursor: pointer;
     }
     #gameOver .title {
-      font-size: 76px;
+      font-size: clamp(40px, 16vh, 76px);
       font-weight: bold;
       letter-spacing: 4px;
       text-shadow: 0 5px 0 rgba(0, 0, 0, 0.4);
     }
     #gameOver .sub {
       margin-top: 14px;
-      font-size: 26px;
+      font-size: clamp(16px, 6vh, 26px);
       font-weight: bold;
       text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
     }
     #gameOver .stats {
       margin-top: 22px;
-      font-size: 20px;
+      font-size: clamp(13px, 4.6vh, 20px);
       font-weight: bold;
       text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
     }
@@ -98,7 +112,7 @@
       border-radius: 999px;
       background: rgba(205, 45, 45, 0.85);
       color: #fff;
-      font-size: 16px;
+      font-size: clamp(12px, 4.2vh, 16px);
       font-weight: bold;
       letter-spacing: 0.5px;
       white-space: nowrap;
@@ -136,11 +150,12 @@
       box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
     }
     #speedometer {
+      --speed-size: 150px;
       position: fixed;
       left: 18px;
       bottom: 18px;
-      width: 150px;
-      height: 150px;
+      width: var(--speed-size);
+      height: var(--speed-size);
       pointer-events: none;
     }
     #speedometer svg {
@@ -152,10 +167,10 @@
       position: absolute;
       left: 0;
       right: 0;
-      top: 100px;
+      top: calc(var(--speed-size) * 0.66);
       text-align: center;
       color: #fff;
-      font-size: 25px;
+      font-size: calc(var(--speed-size) * 0.165);
       font-weight: bold;
       text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
     }
@@ -163,10 +178,10 @@
       position: absolute;
       left: 0;
       right: 0;
-      top: 127px;
+      top: calc(var(--speed-size) * 0.845);
       text-align: center;
       color: #fff;
-      font-size: 12px;
+      font-size: calc(var(--speed-size) * 0.08);
       font-weight: bold;
       letter-spacing: 1px;
       opacity: 0.85;
@@ -174,17 +189,131 @@
     #hint {
       position: fixed;
       left: 50%;
-      bottom: 18px;
+      bottom: 14px;
       transform: translateX(-50%);
-      padding: 8px 16px;
-      border-radius: 999px;
+      width: max-content;
+      max-width: 94vw;
+      padding: 6px 16px;
+      border-radius: 18px;
       background: rgba(20, 40, 70, 0.45);
       color: #fff;
-      font-size: 15px;
+      font-size: clamp(11px, 2.6vh, 15px);
       font-weight: bold;
       letter-spacing: 0.3px;
-      white-space: nowrap;
+      line-height: 1.45;
+      text-align: center;
       pointer-events: none;
+    }
+    #hint .small {
+      font-size: 0.85em;
+      opacity: 0.9;
+    }
+
+    /* ---- Touch screen controls (shown on phones and tablets) ---- */
+    #touch, #stickBase {
+      display: none;
+    }
+    body.touch #touch, body.touch #stickBase {
+      display: block;
+    }
+    body.touch #hint {
+      display: none;
+    }
+    body.touch #music {
+      right: 66px;
+      pointer-events: auto; /* tappable on a touch screen */
+      cursor: pointer;
+    }
+    body.touch .keyHint {
+      display: none; /* no M key on a phone */
+    }
+    body.touch #speedometer {
+      --speed-size: clamp(84px, 27vh, 130px);
+      left: auto;
+      right: 14px;
+      top: 52px;
+      bottom: auto;
+    }
+    #stickZone {
+      position: fixed;
+      left: 0;
+      top: 22%;
+      bottom: 0;
+      width: 45%;
+      touch-action: none;
+    }
+    #stickBase {
+      position: fixed;
+      left: 92px;
+      top: calc(100% - 92px);
+      width: 124px;
+      height: 124px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.16);
+      border: 2px solid rgba(255, 255, 255, 0.6);
+      pointer-events: none;
+    }
+    #stickKnob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 56px;
+      height: 56px;
+      margin: -28px 0 0 -28px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.8);
+    }
+    .touchButton {
+      position: fixed;
+      width: 74px;
+      height: 74px;
+      padding: 0;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.75);
+      background: rgba(20, 40, 70, 0.45);
+      color: #fff;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: bold;
+      touch-action: none;
+    }
+    .touchButton.down {
+      background: rgba(255, 255, 255, 0.55);
+    }
+    #btnFire {
+      right: 22px;
+      bottom: 28px;
+      width: 100px;
+      height: 100px;
+      font-size: 16px;
+      background: rgba(216, 35, 42, 0.6);
+    }
+    #btnLoop { right: 136px; bottom: 28px; }
+    #btnFaster { right: 24px; bottom: 144px; }
+    #btnSlower { right: 112px; bottom: 144px; }
+    #btnFullscreen { right: 14px; top: 8px; width: 40px; height: 40px; }
+    #rotateHint {
+      display: none;
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: max-content;
+      max-width: 80vw;
+      padding: 14px 22px;
+      border-radius: 16px;
+      background: rgba(10, 20, 40, 0.85);
+      color: #fff;
+      font-size: 18px;
+      font-weight: bold;
+      text-align: center;
+      pointer-events: none;
+    }
+    @media (orientation: portrait) {
+      body.touch #rotateHint {
+        display: block;
+      }
     }
   </style>
 </head>
@@ -200,7 +329,7 @@
   </div>
   <div id="gameOver">
     <div class="title">GAME OVER</div>
-    <div class="sub">Press R to fly again</div>
+    <div class="sub">Press R or tap to fly again</div>
     <div class="stats" id="finalStats"></div>
   </div>
   <div id="speedometer">
@@ -213,11 +342,28 @@
     <div id="speedText">240</div>
     <div id="speedUnit">km/h</div>
   </div>
-  <div id="music">♪ Music: on (M)</div>
+  <div id="music">♪ Music: on<span class="keyHint"> (M)</span></div>
   <div id="warning">Enemy plane is chasing you!</div>
   <div id="hurt"></div>
   <div id="crosshair"></div>
-  <div id="hint">W/S or ↑/↓ : climb &amp; dive &nbsp;&bull;&nbsp; A/D or ←/→ : turn &nbsp;&bull;&nbsp; V/B : slower / faster &nbsp;&bull;&nbsp; Space : shoot &nbsp;&bull;&nbsp; N : loop</div>
+  <div id="hint">
+    W/S or ↑/↓ : climb &amp; dive &nbsp;&bull;&nbsp; A/D or ←/→ : turn &nbsp;&bull;&nbsp; V/B : slower / faster &nbsp;&bull;&nbsp; Space : shoot &nbsp;&bull;&nbsp; N : loop<br>
+    <span class="small">Gamepad: stick = fly &nbsp;&bull;&nbsp; A = shoot &nbsp;&bull;&nbsp; B = loop &nbsp;&bull;&nbsp; Y / X = faster / slower</span>
+  </div>
+
+  <!-- On-screen controls for phones and tablets. Hidden until a touch screen is used. -->
+  <div id="touch">
+    <div id="stickZone"></div>
+    <div id="stickBase"><div id="stickKnob"></div></div>
+    <button class="touchButton" id="btnSlower" data-key="slower">SLOW</button>
+    <button class="touchButton" id="btnFaster" data-key="faster">FAST</button>
+    <button class="touchButton" id="btnLoop">LOOP</button>
+    <button class="touchButton" id="btnFire" data-key="fire">FIRE</button>
+    <button class="touchButton" id="btnFullscreen" aria-label="Full screen">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button>
+  </div>
+  <div id="rotateHint">Turn your phone sideways to play</div>
 
   <!-- The game code lives in game.js. "module" lets it load the three.js library. -->
   <script type="module" src="game.js"></script>
