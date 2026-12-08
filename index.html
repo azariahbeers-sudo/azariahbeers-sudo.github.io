@@ -205,6 +205,11 @@
     body.multiplayer #warning {
       display: none !important;
     }
+    #worldLabel {
+      margin-bottom: 6px;
+      color: #fff2b5;
+      font-size: 0.8em;
+    }
     #killsLine {
       font-size: 1.25em;
       margin-bottom: 6px;
@@ -494,6 +499,13 @@
       opacity: 0;
       pointer-events: none;
     }
+    #portalFlash {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle, #fff 0%, rgba(177, 236, 255, 0.85) 45%, rgba(152, 105, 255, 0) 100%);
+      opacity: 0;
+      pointer-events: none;
+    }
     #crosshair {
       position: fixed;
       left: 0;
@@ -729,6 +741,7 @@
   </div>
 
   <div id="hud">
+    <div id="worldLabel">World: Sunny Seas</div>
     <div id="killsLine">Kills: <span id="kills">0</span></div>
     <div id="arcadeHud">
       <div>Score: <span id="score">0</span></div>
@@ -761,6 +774,7 @@
   <div id="music">♪ Music: on<span class="keyHint"> (M)</span></div>
   <div id="warning">Enemy plane is chasing you!</div>
   <div id="hurt"></div>
+  <div id="portalFlash"></div>
   <div id="crosshair"></div>
   <div id="hint">
     W/S or ↑/↓ : climb &amp; dive &nbsp;&bull;&nbsp; A/D or ←/→ : turn &nbsp;&bull;&nbsp; V/B : slower / faster &nbsp;&bull;&nbsp; Space : shoot &nbsp;&bull;&nbsp; N : loop<br>

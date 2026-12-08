@@ -74,6 +74,24 @@ const ENEMY_POINTS = 300;
 const SKY_TOP = 0x2f7fe0;      // blue at the top of the sky
 const SKY_HORIZON = 0xd4f0ff;  // pale blue near the horizon
 
+// Four versions of the globe. Each sky portal leads to the next one.
+const WORLD_NAMES = ['Sunny Seas', 'Rose Sunset', 'Crystal Frost', 'Golden Isles'];
+const WORLD_SKY = [
+  { top: SKY_TOP, horizon: SKY_HORIZON, cloud: 0xffffff, light: 0xfff0d0 },
+  { top: 0x65458f, horizon: 0xffb47d, cloud: 0xffd9cf, light: 0xffc38f },
+  { top: 0x27638f, horizon: 0xc8f3ff, cloud: 0xf4fbff, light: 0xd9edff },
+  { top: 0x4694c2, horizon: 0xffd88a, cloud: 0xffedbe, light: 0xffd080 },
+];
+const WORLD_LAND = [
+  [0x2a9bd8, 0x5ccdee, 0xf6e3a1, 0x8ed65c, 0x4fae4a],
+  [0x5853a6, 0x9b7fd4, 0xffd39b, 0xe89578, 0xa65a78],
+  [0x287ea8, 0x73d5e8, 0xd8f3f4, 0xa9e0dc, 0x62b8bd],
+  [0x298ba0, 0x66c6bd, 0xffd878, 0xd5b64c, 0xa87b35],
+];
+const PORTAL_RADIUS = 18;
+const PORTAL_ALTITUDE = 72;
+let currentWorld = 0;
+
 // ============================================================
 //  SMALL HELPERS
 // ============================================================
@@ -194,8 +212,12 @@ function valueNoise(x, y, z) {
 }
 
 // Big bumps plus smaller bumps on top.
-function terrainNoise(dir) {
-  const x = dir.x * TERRAIN_SCALE, y = dir.y * TERRAIN_SCALE, z = dir.z * TERRAIN_SCALE;
+function terrainNoise(dir, world = 0) {
+  // The sunset world uses a different patch of noise, so its coastline is new too.
+  const shift = world * 57.3;
+  const x = dir.x * TERRAIN_SCALE + shift;
+  const y = dir.y * TERRAIN_SCALE + shift;
+  const z = dir.z * TERRAIN_SCALE + shift;
   return 0.55 * valueNoise(x + 10, y + 20, z + 30)
        + 0.30 * valueNoise(x * 2.1 + 15.2, y * 2.1 + 21.3, z * 2.1 + 39.1)
        + 0.15 * valueNoise(x * 4.3 + 12.7, y * 4.3 + 28.4, z * 4.3 + 33.6);
@@ -205,8 +227,8 @@ const SEA_LEVEL = 0.52;   // noise value where the sea meets the land
 const LAND_HEIGHT = 34;   // how tall the hills get
 
 // How high the ground is above the sea at a spot on the globe (0 = sea).
-function groundHeight(dir) {
-  return Math.max(0, terrainNoise(dir) - SEA_LEVEL) * LAND_HEIGHT;
+function groundHeight(dir, world = currentWorld) {
+  return Math.max(0, terrainNoise(dir, world) - SEA_LEVEL) * LAND_HEIGHT;
 }
 
 // A flat colour for everything that is not lit by the sun.
@@ -214,7 +236,7 @@ function flatMaterial(color) {
   return new THREE.MeshLambertMaterial({ color, flatShading: true });
 }
 
-function makeGlobe() {
+function makeGlobe(world) {
   // Start with a ball made of big flat triangles, then colour and shape each one.
   let geo = new THREE.IcosahedronGeometry(GLOBE_RADIUS, GLOBE_DETAIL);
   if (geo.index) geo = geo.toNonIndexed();
@@ -222,11 +244,8 @@ function makeGlobe() {
   const colors = new Float32Array(positions.count * 3);
   const rand = makeRandom(7);
 
-  const seaDeep = new THREE.Color(0x2a9bd8);
-  const seaShallow = new THREE.Color(0x5ccdee);
-  const sand = new THREE.Color(0xf6e3a1);
-  const grass = new THREE.Color(0x8ed65c);
-  const forest = new THREE.Color(0x4fae4a);
+  const palette = WORLD_LAND[world];
+  const [seaDeep, seaShallow, sand, grass, forest] = palette.map((color) => new THREE.Color(color));
 
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const dir = new THREE.Vector3(), middle = new THREE.Vector3(), color = new THREE.Color();
@@ -240,7 +259,7 @@ function makeGlobe() {
     // Lift the corners up to make hills (sea stays at sea level).
     for (const corner of [a, b, c]) {
       dir.copy(corner).normalize();
-      corner.copy(dir).multiplyScalar(GLOBE_RADIUS + groundHeight(dir));
+      corner.copy(dir).multiplyScalar(GLOBE_RADIUS + groundHeight(dir, world));
     }
     positions.setXYZ(i, a.x, a.y, a.z);
     positions.setXYZ(i + 1, b.x, b.y, b.z);
@@ -248,7 +267,7 @@ function makeGlobe() {
 
     // Give the whole triangle one colour, based on what is in the middle of it.
     middle.copy(a).add(b).add(c).normalize();
-    const h = terrainNoise(middle);
+    const h = terrainNoise(middle, world);
     if (h < SEA_LEVEL - 0.015) {
       const depth = THREE.MathUtils.clamp((h - (SEA_LEVEL - 0.11)) / 0.095, 0, 1);
       color.copy(seaDeep).lerp(seaShallow, depth);
@@ -572,8 +591,9 @@ scene.add(sun.target);
 
 const sky = makeSky();
 scene.add(sky);
-const globe = makeGlobe();
-scene.add(globe);
+const globes = WORLD_NAMES.map((_, world) => makeGlobe(world));
+for (const world of globes) scene.add(world);
+for (let i = 1; i < globes.length; i++) globes[i].visible = false;
 const clouds = makeClouds();
 scene.add(clouds);
 
@@ -820,6 +840,157 @@ function updateRings(dt) {
   }
 }
 
+// ---- Sky portals ----
+// Fly through the glowing hole to visit the other version of the globe.
+// Each world has its own portal; turn around after arriving to find the next one.
+const worldLabel = document.getElementById('worldLabel');
+const portalFlash = document.getElementById('portalFlash');
+let portalCooldown = 0;
+let portalFlashTime = 0;
+
+function setWorld(index) {
+  currentWorld = index;
+  for (let i = 0; i < globes.length; i++) globes[i].visible = i === currentWorld;
+  const look = WORLD_SKY[currentWorld];
+  sky.material.uniforms.topColor.value.set(look.top);
+  sky.material.uniforms.horizonColor.value.set(look.horizon);
+  scene.fog.color.set(look.horizon);
+  clouds.material.color.set(look.cloud);
+  sun.color.set(look.light);
+  const nextWorld = (currentWorld + 1) % WORLD_NAMES.length;
+  worldLabel.textContent = `World: ${WORLD_NAMES[currentWorld]} · Portal → ${WORLD_NAMES[nextWorld]}`;
+}
+
+function makePortal(world, color) {
+  // Every portal sits ahead of the normal starting point, but only the one in
+  // the current world is visible and active.
+  const position = plane.pos.clone();
+  const facing = START_HEADING.clone();
+  moveAroundGlobe(position, facing, 0, 430);
+  position.normalize().multiplyScalar(GLOBE_RADIUS + PORTAL_ALTITUDE);
+
+  const mesh = new THREE.Group();
+  mesh.position.copy(position);
+  mesh.quaternion.setFromUnitVectors(FORWARD, facing);
+  const rim = new THREE.Mesh(
+    new THREE.TorusGeometry(PORTAL_RADIUS, 2.2, 8, 32),
+    new THREE.MeshBasicMaterial({ color }),
+  );
+  mesh.add(rim);
+
+  const swirl = new THREE.Mesh(
+    new THREE.CircleGeometry(PORTAL_RADIUS - 1.5, 40),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: { time: { value: 0 }, color: { value: new THREE.Color(color) } },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float time;
+        uniform vec3 color;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float radius = length(p);
+          if (radius > 1.0) discard;
+          float angle = atan(p.y, p.x);
+          float wave = 0.5 + 0.5 * sin(angle * 6.0 - time * 3.0 + radius * 18.0);
+          float alpha = (1.0 - smoothstep(0.65, 1.0, radius)) * (0.3 + wave * 0.45);
+          gl_FragColor = vec4(mix(color, vec3(1.0), wave * 0.45), alpha);
+          #include <colorspace_fragment>
+        }
+      `,
+    }),
+  );
+  mesh.add(swirl);
+
+  // Little low-poly sparks make the portal easy to spot from far away.
+  const sparkles = new THREE.Group();
+  const sparkleMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2;
+    const sparkle = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), sparkleMaterial);
+    sparkle.position.set(Math.cos(angle) * 23, Math.sin(angle) * 23, 0);
+    sparkles.add(sparkle);
+  }
+  mesh.add(sparkles);
+  scene.add(mesh);
+  return { world, mesh, position: mesh.position, facing, swirl, sparkles, lastSide: null };
+}
+
+const PORTAL_COLORS = [0x9b72ff, 0xff9d6c, 0x78f5ff, 0xffdf62];
+const portals = WORLD_NAMES.map((_, world) => makePortal(world, PORTAL_COLORS[world]));
+const portalSide = new THREE.Vector3();
+const portalCrossing = new THREE.Vector3();
+
+function travelThroughPortal() {
+  setWorld((currentWorld + 1) % WORLD_NAMES.length);
+  const exit = portals[currentWorld];
+
+  // Appear a safe distance beyond the other portal, still moving forwards.
+  plane.pos.copy(exit.position).addScaledVector(exit.facing, 55);
+  plane.prevPos.copy(plane.pos);
+  plane.up.copy(plane.pos).normalize();
+  plane.heading.copy(exit.facing);
+  plane.heading.addScaledVector(plane.up, -plane.heading.dot(plane.up)).normalize();
+  plane.bank = 0;
+  plane.pitch = 0;
+  plane.looping = false;
+  cameraHeading.copy(plane.heading);
+  cameraUp.copy(plane.up);
+
+  // Shots and old ring crossings belong to the world we just left.
+  for (const bullet of [...bullets, ...enemyBullets]) {
+    bullet.life = 0;
+    bullet.mesh.visible = false;
+  }
+  for (const ring of rings) ring.lastSide = null;
+  for (const portal of portals) portal.lastSide = null;
+  portalCooldown = 1.5;
+  portalFlashTime = 1;
+  showNotice(`Welcome to ${WORLD_NAMES[currentWorld]}! Turn around to find the next portal.`, 4);
+}
+
+function updatePortals(dt) {
+  portalCooldown = Math.max(0, portalCooldown - dt);
+  portalFlashTime = Math.max(0, portalFlashTime - dt * 1.6);
+  portalFlash.style.opacity = portalFlashTime * 0.85;
+
+  for (const portal of portals) {
+    portal.mesh.visible = portal.world === currentWorld;
+    portal.swirl.material.uniforms.time.value += dt;
+    portal.sparkles.rotation.z += dt * (portal.world % 2 === 0 ? 0.5 : -0.5);
+    if (!portal.mesh.visible) {
+      portal.lastSide = null;
+      continue;
+    }
+
+    // Use the same crossing test as the golden rings, but with a bigger hole.
+    const side = portalSide.copy(plane.pos).sub(portal.position).dot(portal.facing);
+    if (inMenu || gameOver || plane.crashing || plane.down) {
+      portal.lastSide = side;
+      continue;
+    }
+    if (portalCooldown <= 0 && portal.lastSide !== null && side !== 0
+      && Math.sign(side) !== Math.sign(portal.lastSide)) {
+      const t = portal.lastSide / (portal.lastSide - side);
+      portalCrossing.copy(plane.pos).sub(plane.prevPos).multiplyScalar(t).add(plane.prevPos);
+      if (portalCrossing.distanceTo(portal.position) < PORTAL_RADIUS - 2) {
+        travelThroughPortal();
+        return;
+      }
+    }
+    portal.lastSide = side;
+  }
+}
+
 // ---- Enemy planes ----
 // Each enemy is: 'patrol' (lazy weaving flight) <-> 'chase' (it has seen you)
 //                'falling' (shot down) -> 'gone' (waiting to come back) -> 'patrol'
@@ -995,6 +1166,10 @@ function changeTime(seconds) {
 
 // Puts the plane back where the game starts.
 function resetPlane() {
+  setWorld(0);
+  portalCooldown = 0;
+  portalFlashTime = 0;
+  for (const portal of portals) portal.lastSide = null;
   plane.pos.copy(START_UP).multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE);
   plane.prevPos.copy(plane.pos);
   plane.up.copy(START_UP);
@@ -1895,7 +2070,7 @@ function spawnAwayFromOthers() {
     spot.copy(direction).multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE);
     let crowded = false;
     for (const other of remotePlayers.values()) {
-      if (other.hasState && other.pos.distanceTo(spot) < 300) crowded = true;
+      if (other.world === currentWorld && other.hasState && other.pos.distanceTo(spot) < 300) crowded = true;
     }
     if (!crowded) break;
     direction = randomDirection(Math.random);
@@ -1960,6 +2135,7 @@ function addRemotePlayer(info) {
     targetHeading: new THREE.Vector3(1, 0, 0),
     targetBank: 0,
     targetPitch: 0,
+    world: 0,        // which globe this player is visiting
     hasState: false, // have we received a position yet?
     falling: false,  // shot down, dropping out of the sky
     down: false,     // has reached the ground
@@ -1980,6 +2156,7 @@ function removeRemotePlayer(id) {
 function updateRemoteState(message) {
   const other = remotePlayers.get(message.id);
   if (!other) return;
+  other.world = Number.isInteger(message.w) && message.w >= 0 && message.w < WORLD_NAMES.length ? message.w : 0;
   if (!other.hasState) {
     // The very first position: start exactly there instead of gliding in from nowhere.
     other.pos.fromArray(message.p);
@@ -2011,7 +2188,7 @@ function updateRemotePlayers(dt) {
   camera.updateMatrixWorld();
   const ease = 1 - Math.exp(-16 * dt); // how quickly each plane catches up with its newest position
   for (const other of remotePlayers.values()) {
-    if (!other.hasState || other.down) {
+    if (other.world !== currentWorld || !other.hasState || other.down) {
       other.mesh.visible = false;
       placeNameTag(other.tag, other.pos, other.up, false);
       continue;
@@ -2054,6 +2231,7 @@ function sendMyState(dt) {
     h: vector(plane.heading),
     b: round(plane.bank),
     c: round(plane.pitch),
+    w: currentWorld,
     a: plane.crashing || plane.down ? 0 : 1,
   });
 }
@@ -2065,7 +2243,7 @@ function updateFinder() {
   let nearest = null;
   let nearestDistance = Infinity;
   for (const other of remotePlayers.values()) {
-    if (!other.hasState || other.falling || other.down) continue;
+    if (other.world !== currentWorld || !other.hasState || other.falling || other.down) continue;
     const distance = other.pos.distanceTo(plane.pos);
     if (distance < nearestDistance) {
       nearest = other;
@@ -2338,7 +2516,7 @@ function updateBullets(dt) {
     // ...or another player (multiplayer).
     if (multiplayer && bullet.life > 0) {
       for (const other of remotePlayers.values()) {
-        if (!other.hasState || other.falling || other.down) continue;
+        if (other.world !== currentWorld || !other.hasState || other.falling || other.down) continue;
         if (passesClose(bullet.from, bullet.mesh.position, other.pos, MULTIPLAYER_HIT_RADIUS)) {
           send({ t: 'hit', target: other.id });
           bullet.life = 0;
@@ -2718,6 +2896,7 @@ function update(dt) {
 
   plane.prevPos.copy(plane.pos);
   updatePlane(dt);
+  updatePortals(dt);
   updateBullets(dt);
   updateRings(dt);
   updateEnemies(dt);
@@ -2766,6 +2945,8 @@ window.skyAces = {
   get myId() { return myId; },
   get myName() { return myName; },
   get myColor() { return myColor; },
+  get currentWorld() { return currentWorld; },
+  portals,
   remotePlayers,
   voice: {
     get enabled() { return voiceEnabled; },

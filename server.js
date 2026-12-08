@@ -111,6 +111,7 @@ server.on('error', (error) => {
 // ============================================================
 const PLANE_COLORS = [0xd8232a, 0xf2c12e, 0x3fae4a, 0x1e5fbf, 0xf07f1e, 0x8e44ad, 0xf2f2f2, 0x33373d];
 const MAX_HEALTH = 15; // must be the same as MAX_HEALTH in game.js
+const WORLD_COUNT = 4; // must be the same as WORLD_NAMES.length in game.js
 const RESPAWN_SECONDS = 5; // how long a shot-down player waits before flying again
 const MAX_MESSAGE_BYTES = 64 * 1024; // bigger messages are not accepted
 
@@ -385,6 +386,7 @@ function relayState(player, message) {
     h: message.h,
     b: message.b,
     c: message.c,
+    w: Number.isInteger(message.w) && message.w >= 0 && message.w < WORLD_COUNT ? message.w : 0,
     a: message.a ? 1 : 0,
   }, player);
 }

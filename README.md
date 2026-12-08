@@ -6,6 +6,18 @@ A browser-based flying game built with Three.js.
 
 Run `npm start`, then open http://localhost:3000.
 
+## Sky portal
+
+Fly straight ahead from the starting area to find a glowing portal. Each one
+leads to the next world in a loop:
+
+**Sunny Seas → Rose Sunset → Crystal Frost → Golden Isles → Sunny Seas**
+
+Every world has a different coastline, landscape colours and sky. Turn around
+after arriving to find the next portal. The top-left display names the current
+world and the next destination. Portals work in every game mode, including
+multiplayer; you can only see and shoot other players in the same world.
+
 ## Build
 
 Run `npm run build`. The `dist/` folder contains the complete static site.
