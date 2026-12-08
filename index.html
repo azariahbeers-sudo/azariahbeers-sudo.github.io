@@ -191,11 +191,12 @@
     }
 
     /* ---- Things only shown in a multiplayer game ---- */
-    #killsLine, #scoreboard, #leaveButton, #finder, #notice {
+    #killsLine, #scoreboard, #leaveButton, #voiceButton, #finder, #notice {
       display: none;
     }
     body.multiplayer #killsLine, body.multiplayer #scoreboard,
-    body.multiplayer #leaveButton, body.multiplayer #finder {
+    body.multiplayer #leaveButton, body.multiplayer #voiceButton,
+    body.multiplayer #finder {
       display: block;
     }
     body.multiplayer #planesLine {
@@ -234,6 +235,29 @@
       font-size: 13px;
       font-weight: bold;
       cursor: pointer;
+    }
+    #voiceButton {
+      position: fixed;
+      top: 50px;
+      left: 50%;
+      transform: translateX(-50%);
+      min-width: 122px;
+      padding: 6px 14px;
+      border: 2px solid rgba(255, 255, 255, 0.75);
+      border-radius: 999px;
+      background: rgba(20, 40, 70, 0.65);
+      color: #fff;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    #voiceButton.on {
+      background: rgba(42, 139, 67, 0.85);
+    }
+    #voiceButton:disabled {
+      opacity: 0.7;
+      cursor: wait;
     }
     #notice {
       position: fixed;
@@ -759,6 +783,7 @@
 
   <!-- Multiplayer only. -->
   <button id="leaveButton">LEAVE</button>
+  <button id="voiceButton" aria-pressed="false" title="Turn voice chat on or off (T)">VOICE: OFF</button>
   <div id="notice"></div>
   <div id="finder"><div id="finderArrow"></div><div id="finderText"></div></div>
 

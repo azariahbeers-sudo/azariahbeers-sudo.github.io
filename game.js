@@ -1259,6 +1259,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'Escape' && multiplayer) location.reload(); // leave the multiplayer game
   if (event.code === 'KeyM' && !event.repeat) toggleMusic(); // M switches the music off or on
+  if (event.code === 'KeyT' && !event.repeat && multiplayer) toggleVoiceChat(); // T switches voice chat off or on
   if (event.code === 'KeyN' && !event.repeat) startLoop(); // one loop per press of N
   if (event.code === 'KeyR' && gameOver) location.reload();    // fly again after a game over
   const key = KEY_MAP[event.code];
@@ -1471,6 +1472,7 @@ const lobbyMessage = document.getElementById('lobbyMessage');
 const scoreboard = document.getElementById('scoreboard');
 const killsLabel = document.getElementById('kills');
 const notice = document.getElementById('notice');
+const voiceButton = document.getElementById('voiceButton');
 const finder = document.getElementById('finder');
 const finderArrow = document.getElementById('finderArrow');
 const finderText = document.getElementById('finderText');
@@ -1558,10 +1560,210 @@ function handleServerMessage(message) {
     case 'respawn':
       if (multiplayer) onRespawn(message);
       break;
+    case 'voice':
+      if (multiplayer) handleVoiceSignal(message);
+      break;
     default:
       break;
   }
 }
+
+// ---- Optional real-time voice chat ----
+// WebRTC sends sound directly from one browser to another. The WebSocket server
+// only carries the small setup messages. Nobody can use the microphone until
+// they click VOICE or press T and give the browser permission.
+let voiceEnabled = false;
+let voiceStarting = false;
+let voiceStream = null;
+const voicePeers = new Map(); // one direct audio connection per other player
+
+function updateVoiceButton() {
+  voiceButton.disabled = voiceStarting;
+  voiceButton.classList.toggle('on', voiceEnabled);
+  voiceButton.setAttribute('aria-pressed', String(voiceEnabled));
+  voiceButton.textContent = voiceStarting ? 'VOICE: STARTING…' : voiceEnabled ? 'VOICE: ON' : 'VOICE: OFF';
+  const connected = [...voicePeers.values()].filter((peer) => peer.pc.connectionState === 'connected').length;
+  voiceButton.title = voiceEnabled
+    ? `Microphone on — ${connected} voice connection${connected === 1 ? '' : 's'} (T to switch off)`
+    : 'Turn voice chat on (T)';
+}
+
+function sendVoice(target, data) {
+  send({ t: 'voice', target, data });
+}
+
+function closeVoicePeer(id) {
+  const peer = voicePeers.get(id);
+  if (!peer) return;
+  voicePeers.delete(id);
+  peer.pc.onnegotiationneeded = null;
+  peer.pc.onicecandidate = null;
+  peer.pc.ontrack = null;
+  peer.pc.onconnectionstatechange = null;
+  peer.pc.close();
+  peer.audio.pause();
+  peer.audio.srcObject = null;
+  peer.audio.remove();
+  updateVoiceButton();
+}
+
+function playVoiceAudio(peer) {
+  peer.audio.play().catch(() => {
+    // Some browsers want one more tap before they allow sound to play.
+    showNotice('Tap the screen to allow voice audio.', 3);
+    document.addEventListener('pointerdown', () => {
+      for (const other of voicePeers.values()) other.audio.play().catch(() => {});
+    }, { once: true });
+  });
+}
+
+function createVoicePeer(id) {
+  const existing = voicePeers.get(id);
+  if (existing) return existing;
+
+  const pc = new RTCPeerConnection({ iceServers: [] }); // local players need no outside service
+  const audio = document.createElement('audio');
+  audio.autoplay = true;
+  audio.playsInline = true;
+  audio.setAttribute('aria-label', `Voice from ${remotePlayers.get(id)?.name ?? 'another pilot'}`);
+  document.body.appendChild(audio);
+  const peer = {
+    pc,
+    audio,
+    makingOffer: false,
+    ignoreOffer: false,
+    pendingCandidates: [],
+  };
+  voicePeers.set(id, peer);
+
+  // This is the standard "perfect negotiation" pattern. It safely handles the
+  // rare case where two pilots switch voice on at exactly the same time.
+  pc.onnegotiationneeded = async () => {
+    try {
+      peer.makingOffer = true;
+      await pc.setLocalDescription();
+      sendVoice(id, { description: pc.localDescription });
+    } catch (error) {
+      console.warn('Voice connection setup failed:', error);
+    } finally {
+      peer.makingOffer = false;
+    }
+  };
+  pc.onicecandidate = (event) => {
+    if (event.candidate) sendVoice(id, { candidate: event.candidate });
+  };
+  pc.ontrack = (event) => {
+    audio.srcObject = event.streams[0] || new MediaStream([event.track]);
+    playVoiceAudio(peer);
+  };
+  pc.onconnectionstatechange = updateVoiceButton;
+
+  for (const track of voiceStream.getTracks()) pc.addTrack(track, voiceStream);
+  updateVoiceButton();
+  return peer;
+}
+
+async function handleVoiceSignal(message) {
+  const id = Number(message.id);
+  const data = message.data;
+  if (!remotePlayers.has(id) || !data || typeof data !== 'object') return;
+  if (data.bye) {
+    closeVoicePeer(id);
+    return;
+  }
+
+  // A player with voice off neither sends nor receives audio. Saying goodbye
+  // also clears an old half-open connection, ready for when they opt in.
+  if (!voiceEnabled) {
+    sendVoice(id, { bye: true });
+    return;
+  }
+
+  const peer = createVoicePeer(id);
+  const { pc } = peer;
+  try {
+    if (data.description) {
+      const description = data.description;
+      const collision = description.type === 'offer'
+        && (peer.makingOffer || pc.signalingState !== 'stable');
+      peer.ignoreOffer = myId < id && collision; // the lower id is not the polite side
+      if (peer.ignoreOffer) return;
+
+      await pc.setRemoteDescription(description);
+      const waiting = peer.pendingCandidates.splice(0);
+      for (const candidate of waiting) await pc.addIceCandidate(candidate);
+      if (description.type === 'offer') {
+        await pc.setLocalDescription();
+        sendVoice(id, { description: pc.localDescription });
+      }
+    } else if (data.candidate) {
+      if (!pc.remoteDescription) {
+        if (peer.pendingCandidates.length < 50) peer.pendingCandidates.push(data.candidate);
+      } else {
+        try {
+          await pc.addIceCandidate(data.candidate);
+        } catch (error) {
+          if (!peer.ignoreOffer) throw error;
+        }
+      }
+    }
+  } catch (error) {
+    console.warn('Voice message could not be used:', error);
+  }
+}
+
+async function toggleVoiceChat() {
+  if (!multiplayer || voiceStarting) return;
+  if (voiceEnabled) {
+    stopVoiceChat();
+    return;
+  }
+  if (!window.isSecureContext) {
+    showNotice('Voice needs HTTPS. On this computer, open localhost:3000.', 4);
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    showNotice('This browser does not support voice chat.', 4);
+    return;
+  }
+
+  voiceStarting = true;
+  updateVoiceButton();
+  try {
+    voiceStream = await navigator.mediaDevices.getUserMedia({
+      video: false,
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    voiceEnabled = true;
+    for (const other of remotePlayers.values()) createVoicePeer(other.id);
+    showNotice(remotePlayers.size ? 'Voice chat on — you can talk!' : 'Voice chat on — waiting for another pilot.', 2.5);
+  } catch (error) {
+    const message = error.name === 'NotAllowedError'
+      ? 'Microphone permission was not given. Voice is still off.'
+      : error.name === 'NotFoundError'
+        ? 'No microphone was found. Voice is still off.'
+        : 'The microphone could not start. Voice is still off.';
+    showNotice(message, 4);
+  } finally {
+    voiceStarting = false;
+    updateVoiceButton();
+  }
+}
+
+function stopVoiceChat() {
+  for (const id of voicePeers.keys()) sendVoice(id, { bye: true });
+  voiceEnabled = false;
+  for (const id of [...voicePeers.keys()]) closeVoicePeer(id);
+  if (voiceStream) {
+    for (const track of voiceStream.getTracks()) track.stop();
+    voiceStream = null;
+  }
+  updateVoiceButton();
+}
+
+voiceButton.addEventListener('click', toggleVoiceChat);
+window.addEventListener('pagehide', stopVoiceChat);
+updateVoiceButton();
 
 // ---- The lobby: pick a name and a colour ----
 function showLobby() {
@@ -1763,9 +1965,11 @@ function addRemotePlayer(info) {
     down: false,     // has reached the ground
     fallTime: 0,
   });
+  if (voiceEnabled) createVoicePeer(info.id);
 }
 
 function removeRemotePlayer(id) {
+  closeVoicePeer(id);
   const other = remotePlayers.get(id);
   if (!other) return;
   scene.remove(other.mesh);
@@ -2563,6 +2767,11 @@ window.skyAces = {
   get myName() { return myName; },
   get myColor() { return myColor; },
   remotePlayers,
+  voice: {
+    get enabled() { return voiceEnabled; },
+    get starting() { return voiceStarting; },
+    get connections() { return voicePeers.size; },
+  },
   send,
   music: {
     noteFrequency,

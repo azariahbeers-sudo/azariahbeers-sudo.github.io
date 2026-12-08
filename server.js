@@ -334,6 +334,7 @@ function handleMessage(player, message) {
 
   if (message.t === 's') relayState(player, message);
   else if (message.t === 'hit') registerHit(player, message);
+  else if (message.t === 'voice') relayVoice(player, message);
 }
 
 // A player picks a name and a colour and enters the game.
@@ -386,6 +387,15 @@ function relayState(player, message) {
     c: message.c,
     a: message.a ? 1 : 0,
   }, player);
+}
+
+// Voice audio travels directly between browsers with WebRTC. The server only
+// passes the small setup messages (offers, answers and connection candidates).
+function relayVoice(player, message) {
+  const target = players.get(Number(message.target));
+  if (!target || !target.joined || target === player) return;
+  if (!message.data || typeof message.data !== 'object' || Array.isArray(message.data)) return;
+  send(target, { t: 'voice', id: player.id, data: message.data });
 }
 
 // A player's bullet has hit another player.

@@ -32,4 +32,16 @@ Every plane has 15 health. Shoot another plane down to score a point.
 A shot-down player is back in the air after 5 seconds.
 Press Esc (or the LEAVE button) to leave the game.
 
+### Voice chat
+
+Voice chat is optional and starts switched off. During multiplayer, click
+**VOICE: OFF** (or press **T**) and allow the browser to use your microphone.
+Other players who have also switched voice on can then hear you. Click the
+button or press T again to switch your microphone off completely.
+
+Browsers only allow microphones on secure sites or on `localhost`. Two windows
+on this computer can use `http://localhost:3000`; other devices need an HTTPS
+address because plain network addresses such as `http://192.168...` are not
+considered secure.
+
 Start the server with `DEBUG=1 npm start` to see who joins, leaves and shoots.
