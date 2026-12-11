@@ -64,6 +64,12 @@
     #menu > :last-child {
       margin-bottom: auto;
     }
+    #lobby > :first-child, #shop > :first-child {
+      margin-top: auto;
+    }
+    #lobby > :last-child, #shop > :last-child {
+      margin-bottom: auto;
+    }
     #menu .title {
       font-size: clamp(44px, 15vh, 96px);
       font-weight: bold;
@@ -105,7 +111,7 @@
     }
 
     /* ---- The multiplayer lobby ---- */
-    #lobby {
+    #lobby, #shop {
       position: fixed;
       inset: 0;
       display: none;
@@ -126,7 +132,7 @@
     #lobby > :last-child {
       margin-bottom: auto;
     }
-    #lobby .title {
+    #lobby .title, #shop .title {
       font-size: clamp(30px, 10vh, 60px);
       font-weight: bold;
       letter-spacing: 4px;
@@ -188,6 +194,75 @@
       flex-wrap: wrap;
       justify-content: center;
       gap: 12px;
+    }
+
+    /* ---- The plane shop: cards for each plane you can buy ---- */
+    #shopCoins {
+      font-size: clamp(18px, 5vh, 26px);
+      font-weight: bold;
+      color: #ffe36e;
+      text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+    }
+    #shop .shopHint {
+      font-size: clamp(12px, 3.2vh, 15px);
+      font-weight: bold;
+      opacity: 0.9;
+      max-width: 560px;
+    }
+    #shopCards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      width: min(760px, 94vw);
+    }
+    .shopCard {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      padding: 12px;
+      border: 3px solid rgba(255, 255, 255, 0.85);
+      border-radius: 18px;
+      background: rgba(20, 40, 70, 0.65);
+    }
+    .shopCard.selected {
+      border-color: #ffe36e;
+      background: rgba(92, 70, 10, 0.65);
+    }
+    .shopSwatch {
+      width: 100%;
+      height: 34px;
+      border-radius: 10px;
+      border: 2px solid rgba(255, 255, 255, 0.7);
+      font-size: 20px;
+      line-height: 30px;
+      text-align: center;
+    }
+    .shopCard .shopName {
+      font-size: clamp(15px, 4vh, 19px);
+      font-weight: bold;
+      letter-spacing: 0.5px;
+    }
+    .shopCard .shopDesc {
+      font-size: 12.5px;
+      line-height: 1.35;
+      opacity: 0.95;
+    }
+    .shopCard .shopStats {
+      font-size: 12.5px;
+      font-weight: bold;
+      color: #ffe9a8;
+    }
+    .shopCard .modeButton.small {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+    }
+    #shopMessage {
+      min-height: 1.2em;
+      font-size: clamp(13px, 3.4vh, 16px);
+      font-weight: bold;
+      color: #ffe36e;
     }
 
     /* ---- Things only shown in a multiplayer game ---- */
@@ -350,7 +425,7 @@
 
     /* On a short screen (a phone held sideways) the menu and lobby use smaller text. */
     @media (max-height: 520px) {
-      #menu, #lobby {
+      #menu, #lobby, #shop {
         gap: 8px;
         padding: 8px;
       }
@@ -375,7 +450,7 @@
       .modeButton .keys, #menu .menuHelp {
         font-size: 2.6vh;
       }
-      #lobby .title {
+      #lobby .title, #shop .title {
         font-size: 7vh;
       }
       #lobby .field {
@@ -718,8 +793,13 @@
       <span class="desc">Dogfight against other players on your network.</span>
       <span class="keys" id="multiplayerStatus">looking for the server…</span>
     </button>
+    <button class="modeButton" id="shopButton">
+      <span class="name">PLANE SHOP</span>
+      <span class="desc" id="shopButtonDesc">Buy a faster plane with coins you earn flying.</span>
+      <span class="keys">Press 3</span>
+    </button>
     <div class="menuHelp">
-      <span class="forKeys">Keyboard: 1 or 2 &nbsp;&bull;&nbsp; Gamepad: A or X</span>
+      <span class="forKeys">Keyboard: 1, 2 or 3 &nbsp;&bull;&nbsp; Gamepad: A, X or B</span>
       <span class="forTouch">Tap a mode to start</span>
     </div>
   </div>
@@ -740,6 +820,16 @@
     </div>
   </div>
 
+  <!-- The plane shop: spend coins on new planes. -->
+  <div id="shop">
+    <div class="title">PLANE SHOP</div>
+    <div id="shopCoins">🪙 Coins: 0</div>
+    <div class="shopHint">Earn coins by flying through rings (🪙25), popping balloons (🪙10) and shooting down enemy planes (🪙75).</div>
+    <div id="shopCards"></div>
+    <div id="shopMessage"></div>
+    <button class="modeButton small" id="shopBack">BACK</button>
+  </div>
+
   <div id="hud">
     <div id="worldLabel">World: Sunny Seas</div>
     <div id="killsLine">Kills: <span id="kills">0</span></div>
@@ -750,6 +840,7 @@
     <div>Rings flown through: <span id="rings">0</span></div>
     <div>Balloons popped: <span id="popped">0</span></div>
     <div id="planesLine">Planes shot down: <span id="shotDown">0</span></div>
+    <div>🪙 Coins: <span id="coins">0</span></div>
     <div id="health">
       <span class="label">Health</span>
       <div id="healthBar"></div>

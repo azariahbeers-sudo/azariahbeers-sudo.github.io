@@ -111,6 +111,7 @@ server.on('error', (error) => {
 // ============================================================
 const PLANE_COLORS = [0xd8232a, 0xf2c12e, 0x3fae4a, 0x1e5fbf, 0xf07f1e, 0x8e44ad, 0xf2f2f2, 0x33373d];
 const MAX_HEALTH = 15; // must be the same as MAX_HEALTH in game.js
+const MULTIPLAYER_DAMAGE = 0.5; // half a health point: 30 bullets to shoot a plane down
 const WORLD_COUNT = 4; // must be the same as WORLD_NAMES.length in game.js
 const RESPAWN_SECONDS = 5; // how long a shot-down player waits before flying again
 const MAX_MESSAGE_BYTES = 64 * 1024; // bigger messages are not accepted
@@ -407,8 +408,8 @@ function registerHit(player, message) {
   if (player.hitsThisSecond >= 20) return; // someone is sending hits far too fast
   player.hitsThisSecond += 1;
 
-  target.health -= 1;
-  send(target, { t: 'hit', id: target.id, by: player.id, health: Math.max(0, target.health) });
+  target.health = Math.max(0, target.health - MULTIPLAYER_DAMAGE);
+  send(target, { t: 'hit', id: target.id, by: player.id, health: target.health });
 
   if (target.health > 0) return;
 

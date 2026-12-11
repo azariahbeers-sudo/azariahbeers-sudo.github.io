@@ -71,6 +71,12 @@ const RING_POINTS = 100;
 const BALLOON_POINTS = 50;
 const ENEMY_POINTS = 300;
 
+// Plane shop: coins you earn by flying well. Spend them in the shop (press 3 on the menu).
+const RING_COINS = 25;         // coins for flying through a golden ring
+const BALLOON_COINS = 10;      // coins for popping a balloon
+const ENEMY_COINS = 75;        // coins for shooting down a computer enemy plane
+const MULTIPLAYER_KILL_COINS = 75; // coins for shooting down another player
+
 const SKY_TOP = 0x2f7fe0;      // blue at the top of the sky
 const SKY_HORIZON = 0xd4f0ff;  // pale blue near the horizon
 
@@ -418,10 +424,12 @@ function makePlane(colors, wingCount) {
   stripe.position.z = 1.9;
   plane.add(stripe);
 
-  // The wings are stacked: three high for a triplane, two for a biplane.
+  // The wings are stacked: three high for a triplane, two for a biplane, one for a monoplane.
   const wings = wingCount === 3
     ? [{ span: 8.0, y: -0.45, z: -0.9 }, { span: 8.8, y: 0.15, z: -1.1 }, { span: 9.4, y: 0.75, z: -1.3 }]
-    : [{ span: 8.4, y: -0.35, z: -1.0 }, { span: 9.2, y: 0.6, z: -1.25 }];
+    : wingCount === 2
+      ? [{ span: 8.4, y: -0.35, z: -1.0 }, { span: 9.2, y: 0.6, z: -1.25 }]
+      : [{ span: 9.0, y: -0.35, z: -1.0 }];
   for (const w of wings) {
     const wing = new THREE.Mesh(new THREE.BoxGeometry(w.span, 0.12, 1.3), paint);
     wing.position.set(0, w.y, w.z);
@@ -436,7 +444,7 @@ function makePlane(colors, wingCount) {
     strut.position.set(side * 3.3, (topWing.y + bottomWing.y) / 2, (topWing.z + bottomWing.z) / 2);
     plane.add(strut);
 
-    const cabane = new THREE.Mesh(new THREE.BoxGeometry(0.08, topWing.y - 0.1, 0.08), wood);
+    const cabane = new THREE.Mesh(new THREE.BoxGeometry(0.08, Math.abs(topWing.y - 0.1), 0.08), wood);
     cabane.position.set(side * 0.45, topWing.y / 2 + 0.05, topWing.z + 0.1);
     plane.add(cabane);
 
@@ -494,6 +502,214 @@ function makePlane(colors, wingCount) {
 
   return plane;
 }
+
+// ============================================================
+//  THE PLANE SHOP
+//  Planes you can buy with coins. speedMul = how much faster than
+//  normal (1.12 means 12% faster). turnMul works the same way.
+//  Your coins, owned planes and chosen plane are remembered in
+//  this browser (localStorage), like the best score already was.
+// ============================================================
+const PLANE_CATALOG = [
+  {
+    id: 'fokker', name: 'Fokker Dr.I', price: 0, wingCount: 3, scale: 1,
+    speedMul: 1, turnMul: 1, colors: FOKKER_COLORS,
+    desc: 'The old red triplane. Balanced in every way.',
+  },
+  {
+    id: 'camel', name: 'Sopwith Camel', price: 150, wingCount: 2, scale: 0.95,
+    speedMul: 0.97, turnMul: 1.3,
+    colors: { body: 0x2a9d8f, stripe: 0xffe36e, engine: 0x33363b, propeller: 0x8a5a2b, pilot: 0x6b4a2f },
+    desc: 'A nippy little biplane. Turns much quicker, a touch slower.',
+  },
+  {
+    id: 'spitfire', name: 'Spitfire', price: 400, wingCount: 1, scale: 0.92,
+    speedMul: 1.12, turnMul: 1.05,
+    colors: { body: 0x6b8e5a, stripe: 0xf3e6c4, engine: 0x33363b, propeller: 0x2b2e33, pilot: 0x6b4a2f },
+    desc: 'A fast single-wing plane. Great for chasing rings.',
+  },
+  {
+    id: 'bf109', name: 'Messerschmitt Bf 109', price: 800, wingCount: 1, scale: 0.9,
+    speedMul: 1.22, turnMul: 0.92,
+    colors: { body: 0x8a93a6, stripe: 0x33363b, engine: 0x2b2e33, propeller: 0x2b2e33, pilot: 0x2b2e33 },
+    desc: 'Very fast, but turns slowly. A racing plane!',
+  },
+  {
+    id: 'golden', name: 'Golden Flyer', price: 1500, wingCount: 3, scale: 1.05,
+    speedMul: 1.15, turnMul: 1.2,
+    colors: { body: 0xf2b134, stripe: 0xfff4dc, engine: 0x8a6a2b, propeller: 0x8a5a2b, pilot: 0x6b4a2f },
+    desc: 'A shiny gold triplane. Fast AND turny. The prize plane!',
+  },
+];
+
+let coins = 0;
+let ownedPlaneIds = ['fokker']; // the first plane is always yours
+let selectedPlaneId = 'fokker';
+try {
+  coins = Math.max(0, Math.floor(Number(localStorage.getItem('skyAcesCoins')) || 0));
+  const savedOwned = JSON.parse(localStorage.getItem('skyAcesOwnedPlanes') || '[]');
+  if (Array.isArray(savedOwned)) {
+    for (const id of savedOwned) {
+      if (PLANE_CATALOG.some((p) => p.id === id) && !ownedPlaneIds.includes(id)) ownedPlaneIds.push(id);
+    }
+  }
+  const savedSelected = localStorage.getItem('skyAcesPlane');
+  if (ownedPlaneIds.includes(savedSelected)) selectedPlaneId = savedSelected;
+} catch {
+  // this browser does not allow saving: coins and planes only last until the page closes
+}
+let selectedPlaneDef = PLANE_CATALOG.find((p) => p.id === selectedPlaneId) || PLANE_CATALOG[0];
+
+const coinsLabel = document.getElementById('coins');
+const shopCoinsLabel = document.getElementById('shopCoins');
+const shopButtonDesc = document.getElementById('shopButtonDesc');
+const shopScreen = document.getElementById('shop');
+const shopCardsEl = document.getElementById('shopCards');
+const shopMessageEl = document.getElementById('shopMessage');
+
+function saveShop() {
+  try {
+    localStorage.setItem('skyAcesCoins', String(coins));
+    localStorage.setItem('skyAcesOwnedPlanes', JSON.stringify(ownedPlaneIds));
+    localStorage.setItem('skyAcesPlane', selectedPlaneId);
+  } catch {
+    // could not save: never mind
+  }
+}
+
+// Puts the coin count in the HUD, on the menu button and at the top of the shop.
+function showCoins() {
+  if (coinsLabel) coinsLabel.textContent = coins;
+  if (shopCoinsLabel) shopCoinsLabel.textContent = `🪙 Coins: ${coins}`;
+  if (shopButtonDesc) shopButtonDesc.textContent = `${selectedPlaneDef.name} · 🪙 ${coins} coins — tap to change plane`;
+}
+
+// Earn some coins (rings, balloons and shot-down planes pay out).
+function earnCoins(amount) {
+  if (inMenu || gameOver || !(amount > 0)) return;
+  coins += amount;
+  saveShop();
+  showCoins();
+}
+
+// Swaps your plane's model for a new one. The gun flash and the fire
+// (defined further down the file) move across to the new model.
+// This only happens when you click in the shop, by which time the
+// whole file has loaded, so those later names are ready to use.
+function rebuildPlayerPlane(def) {
+  const oldMesh = plane.mesh;
+  const newMesh = makePlane(def.colors, def.wingCount);
+  newMesh.scale.setScalar(def.scale);
+  newMesh.add(flash, planeFire);
+  newMesh.position.copy(oldMesh.position);
+  newMesh.quaternion.copy(oldMesh.quaternion);
+  newMesh.visible = oldMesh.visible;
+  if (multiplayer) newMesh.userData.paintMaterial.color.set(myColor); // keep your multiplayer colour
+  scene.add(newMesh);
+  scene.remove(oldMesh);
+  plane.mesh = newMesh;
+}
+
+// Makes one card per plane in the shop.
+function drawShopCards() {
+  shopCardsEl.textContent = '';
+  for (const def of PLANE_CATALOG) {
+    const owned = ownedPlaneIds.includes(def.id);
+    const selected = def.id === selectedPlaneId;
+    const card = document.createElement('div');
+    card.className = `shopCard${selected ? ' selected' : ''}`;
+
+    const swatch = document.createElement('div');
+    swatch.className = 'shopSwatch';
+    swatch.textContent = '✈️';
+    const bodyHex = `#${def.colors.body.toString(16).padStart(6, '0')}`;
+    const stripeHex = `#${def.colors.stripe.toString(16).padStart(6, '0')}`;
+    swatch.style.background = `linear-gradient(to bottom, ${bodyHex} 55%, ${stripeHex} 55%, ${stripeHex} 72%, ${bodyHex} 72%)`;
+    card.appendChild(swatch);
+
+    const name = document.createElement('div');
+    name.className = 'shopName';
+    name.textContent = def.name;
+    card.appendChild(name);
+
+    const desc = document.createElement('div');
+    desc.className = 'shopDesc';
+    desc.textContent = def.desc;
+    card.appendChild(desc);
+
+    const stats = document.createElement('div');
+    stats.className = 'shopStats';
+    stats.textContent = `Speed ×${def.speedMul} · Turn ×${def.turnMul}`;
+    card.appendChild(stats);
+
+    const button = document.createElement('button');
+    button.className = 'modeButton small';
+    if (selected) {
+      button.textContent = 'SELECTED ✓';
+      button.disabled = true;
+    } else if (owned) {
+      button.textContent = 'FLY THIS';
+      button.addEventListener('click', () => choosePlane(def.id));
+    } else {
+      button.textContent = def.price === 0 ? 'BUY · FREE' : `BUY · 🪙${def.price}`;
+      button.disabled = coins < def.price;
+      button.addEventListener('click', () => buyPlane(def.id));
+    }
+    card.appendChild(button);
+    shopCardsEl.appendChild(card);
+  }
+}
+
+// Fly the given plane (you must own it first).
+function choosePlane(id) {
+  const def = PLANE_CATALOG.find((p) => p.id === id);
+  if (!def || !ownedPlaneIds.includes(id)) return;
+  selectedPlaneId = id;
+  selectedPlaneDef = def;
+  saveShop();
+  rebuildPlayerPlane(def);
+  showCoins();
+  drawShopCards();
+}
+
+// Buy a plane with coins, then fly it straight away.
+function buyPlane(id) {
+  const def = PLANE_CATALOG.find((p) => p.id === id);
+  if (!def || ownedPlaneIds.includes(id)) return;
+  if (coins < def.price) {
+    shopMessageEl.textContent = `You need 🪙${def.price} for the ${def.name}. Fly through some rings first!`;
+    return;
+  }
+  coins -= def.price;
+  ownedPlaneIds.push(id);
+  saveShop();
+  choosePlane(id);
+  shopMessageEl.textContent = `You bought the ${def.name}! Happy flying!`;
+}
+
+function openShop() {
+  if (!inMenu) return;
+  document.getElementById('menu').style.display = 'none';
+  shopScreen.style.display = 'flex';
+  shopMessageEl.textContent = '';
+  showCoins();
+  drawShopCards();
+}
+
+function hideShop() {
+  shopScreen.style.display = 'none';
+  if (inMenu) document.getElementById('menu').style.display = 'flex';
+}
+
+function toggleShop() {
+  if (shopScreen.style.display === 'flex') hideShop();
+  else openShop();
+}
+
+document.getElementById('shopButton').addEventListener('click', openShop);
+document.getElementById('shopBack').addEventListener('click', hideShop);
+showCoins();
+drawShopCards();
 
 // ============================================================
 //  HOT AIR BALLOONS
@@ -605,7 +821,7 @@ scene.add(clouds);
 const START_UP = new THREE.Vector3(-0.664, 0.054, 0.746).normalize();
 const START_HEADING = new THREE.Vector3(-0.736, 0.131, -0.664);
 const plane = {
-  mesh: makePlane(FOKKER_COLORS, 3),
+  mesh: makePlane(selectedPlaneDef.colors, selectedPlaneDef.wingCount),
   pos: START_UP.clone().multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE),
   up: START_UP.clone(),
   heading: START_HEADING.clone(),
@@ -619,6 +835,7 @@ const plane = {
   down: false,       // true once the crashed plane has reached the ground
 };
 scene.add(plane.mesh);
+plane.mesh.scale.setScalar(selectedPlaneDef.scale); // shop planes can be a little bigger or smaller
 
 // A soft dark blob under the plane, so you can tell how high you are.
 const shadow = new THREE.Mesh(
@@ -673,6 +890,7 @@ function popBalloon(balloon) {
   popped++;
   poppedLabel.textContent = popped;
   reward(BALLOON_POINTS, BALLOON_TIME);
+  earnCoins(BALLOON_COINS);
 }
 
 function updateBalloons(dt) {
@@ -833,6 +1051,7 @@ function updateRings(dt) {
         ringsFlown++;
         ringsLabel.textContent = ringsFlown;
         reward(RING_POINTS, RING_TIME);
+        earnCoins(RING_COINS);
         heal(2); // flying through a ring mends the plane a little
       }
     }
@@ -1066,6 +1285,7 @@ function shootDownEnemy(enemy) {
   shotDown++;
   shotDownLabel.textContent = shotDown;
   reward(ENEMY_POINTS, ENEMY_TIME);
+  earnCoins(ENEMY_COINS);
 }
 
 function damageEnemy(enemy) {
@@ -1176,7 +1396,7 @@ function resetPlane() {
   plane.heading.copy(START_HEADING);
   plane.bank = 0;
   plane.pitch = 0;
-  plane.speed = PLANE_SPEED;
+  plane.speed = PLANE_SPEED * selectedPlaneDef.speedMul;
   plane.looping = false;
   cameraHeading.copy(plane.heading);
   cameraUp.copy(plane.up);
@@ -1185,6 +1405,7 @@ function resetPlane() {
 
 function startMode(chosen) {
   if (!inMenu || (chosen !== 'arcade' && chosen !== 'free')) return;
+  hideShop(); // starting a flight closes the shop if it was open
   mode = chosen;
   inMenu = false;
   document.body.classList.remove('menu');
@@ -1216,6 +1437,7 @@ function endGame(title) {
     }
     stats = `Score: ${score} &nbsp;&bull;&nbsp; Best: ${bestScore}<br>${stats}`;
   }
+  stats += `<br>🪙 Coins: ${coins}`;
   document.getElementById('finalStats').innerHTML = stats;
   gameOverScreen.style.display = 'flex';
 }
@@ -1428,9 +1650,10 @@ const KEY_MAP = {
 
 window.addEventListener('keydown', (event) => {
   startMusic(); // browsers only allow sound after a key press or a click
-  if (inMenu) { // on the menu, 1 starts arcade and 2 starts free flight
+  if (inMenu) { // on the menu, 1 starts arcade, 2 starts free flight and 3 opens the shop
     if (event.code === 'Digit1' || event.code === 'Numpad1') startMode('arcade');
     if (event.code === 'Digit2' || event.code === 'Numpad2') startMode('free');
+    if ((event.code === 'Digit3' || event.code === 'Numpad3') && !event.repeat) toggleShop();
   }
   if (event.code === 'Escape' && multiplayer) location.reload(); // leave the multiplayer game
   if (event.code === 'KeyM' && !event.repeat) toggleMusic(); // M switches the music off or on
@@ -1596,10 +1819,11 @@ function readInput() {
   if (pad.loop && !padWas.loop) startLoop();
   if (pad.start && !padWas.start && gameOver) location.reload();
 
-  // On the menu, A picks arcade and X picks free flight.
+  // On the menu, A picks arcade, X picks free flight and B opens the shop.
   if (inMenu) {
     if (pad.fire && !padWas.fire) startMode('arcade');
     if (pad.slower && !padWas.slower) startMode('free');
+    if (pad.loop && !padWas.loop) toggleShop();
   }
 
   padWas.loop = pad.loop;
@@ -2036,7 +2260,10 @@ function onDestroyed(message) {
   other.falling = true;
   other.down = false;
   other.fallTime = 0;
-  if (message.by === myId) showNotice(`You shot down ${other.name}!`, 2.5);
+  if (message.by === myId) {
+    showNotice(`You shot down ${other.name}!`, 2.5);
+    earnCoins(MULTIPLAYER_KILL_COINS);
+  }
 }
 
 // The server says a shot-down player may fly again.
@@ -2082,7 +2309,7 @@ function spawnAwayFromOthers() {
   plane.heading.addScaledVector(plane.up, -plane.heading.dot(plane.up)).normalize();
   plane.bank = 0;
   plane.pitch = 0;
-  plane.speed = PLANE_SPEED;
+  plane.speed = PLANE_SPEED * selectedPlaneDef.speedMul;
   plane.looping = false;
   cameraHeading.copy(plane.heading);
   cameraUp.copy(plane.up);
@@ -2397,12 +2624,13 @@ function updateFlight(dt) {
   // Speed: hold B to go faster or V to slow down. Diving also speeds you up
   // a little, and climbing slows you down.
   const throttle = (input.faster ? 1 : 0) - (input.slower ? 1 : 0);
-  const wantedSpeed = (throttle > 0 ? BOOST_SPEED : throttle < 0 ? BRAKE_SPEED : PLANE_SPEED)
+  const wantedSpeed = ((throttle > 0 ? BOOST_SPEED : throttle < 0 ? BRAKE_SPEED : PLANE_SPEED)
+    * selectedPlaneDef.speedMul)
     - Math.sin(plane.pitch) * DIVE_BOOST;
-  plane.speed += (THREE.MathUtils.clamp(wantedSpeed, MIN_SPEED, MAX_SPEED) - plane.speed) * Math.min(1, 1.5 * dt);
+  plane.speed += (THREE.MathUtils.clamp(wantedSpeed, MIN_SPEED, MAX_SPEED * selectedPlaneDef.speedMul) - plane.speed) * Math.min(1, 1.5 * dt);
 
   // A banked plane turns: roll right and the nose swings right.
-  plane.heading.applyAxisAngle(plane.up, -Math.sin(plane.bank) * TURN_RATE * dt);
+  plane.heading.applyAxisAngle(plane.up, -Math.sin(plane.bank) * TURN_RATE * selectedPlaneDef.turnMul * dt);
 
   // Move forward along the ground, and up or down if climbing or diving.
   moveAroundGlobe(plane.pos, plane.heading, plane.pitch, plane.speed * dt);
@@ -2936,6 +3164,10 @@ window.skyAces = {
   get inMenu() { return inMenu; },
   get mode() { return mode; },
   get score() { return score; },
+  get coins() { return coins; },
+  get ownedPlanes() { return [...ownedPlaneIds]; },
+  get selectedPlane() { return selectedPlaneId; },
+  earnCoins, buyPlane, choosePlane, openShop,
   get timeLeft() { return timeLeft; },
   set timeLeft(seconds) { timeLeft = seconds; }, // handy for testing from the browser console
   startMode,

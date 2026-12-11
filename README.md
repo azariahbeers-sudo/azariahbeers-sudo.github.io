@@ -6,6 +6,17 @@ A browser-based flying game built with Three.js.
 
 Run `npm start`, then open http://localhost:3000.
 
+## Plane shop
+
+Open the PLANE SHOP on the menu (or press `3`). Flying earns coins:
+a ring is 🪙25, a balloon 🪙10 and a shot-down plane 🪙75.
+Spend them on new planes — a quicker-turning Sopwith Camel, a fast
+Spitfire, a very fast Messerschmitt Bf 109, and the shiny Golden Flyer.
+Each plane really flies differently (speed and turning), and your
+coins, owned planes and chosen plane are saved in the browser.
+In multiplayer your plane keeps the shape you bought, coloured with
+your lobby colour.
+
 ## Sky portal
 
 Fly straight ahead from the starting area to find a glowing portal. Each one
@@ -40,7 +51,8 @@ On the live site the MULTIPLAYER button stays switched off.
 
 Choose MULTIPLAYER on the menu, pick a plane name and a colour, and fly.
 Up to 8 players fit in a game, and no two planes can have the same colour.
-Every plane has 15 health. Shoot another plane down to score a point.
+Every plane has 15 health. Multiplayer bullets do half a point of damage,
+so it takes 30 hits to shoot another plane down and score a point.
 A shot-down player is back in the air after 5 seconds.
 Press Esc (or the LEAVE button) to leave the game.
 
