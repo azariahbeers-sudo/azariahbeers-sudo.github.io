@@ -17,6 +17,36 @@ coins, owned planes and chosen plane are saved in the browser.
 In multiplayer your plane keeps the shape you bought, coloured with
 your lobby colour.
 
+## Power-up boxes
+
+Fly through a spinning gift box to gain a power (and 🪙15 coins). The box
+colour and floating emoji show which one it holds:
+
+- 🛡️ **Shield** (blue) — blocks enemy bullets for 10 seconds
+- ⚡ **Turbo** (orange) — fly much faster for 10 seconds
+- 💥 **Rapid Guns** (red) — your guns fire much faster for 10 seconds
+- ❤️ **Repair** (green) — mends 6 health straight away
+
+The first box is straight ahead of the starting area, past the first ring
+and balloon. Collected boxes reappear somewhere new after 20 seconds with a
+new random power. Your active powers and their countdown show above the
+health bar. In single-player games an arrow on the screen edge points to
+the nearest ⚡ Turbo box (with its distance) until it is on screen.
+In multiplayer each player picks up their own boxes locally.
+
+## Become an Ace — the boss dimension
+
+Shoot down 5 enemy planes and you become an **Ace** 🏅: flash! — you are
+teleported to the dark **Boss Dimension** to fight a giant boss plane
+(20 hits to shoot it down; it chases you, turns fast and shoots often —
+watch its health bar at the top). Grabbing a Shield, Turbo or Rapid Guns
+box in there still works and really helps. Shoot the boss down for
+🪙300 coins (+1000 points and 15 seconds in Arcade) and a golden portal
+opens where it fell: fly through it to return to the world you came from.
+Every 5 kills takes you back for another boss fight. This is a
+single-player adventure — computer enemies (and the boss) do not appear
+in multiplayer games.
+
 ## Sky portal
 
 Fly straight ahead from the starting area to find a glowing portal. Each one

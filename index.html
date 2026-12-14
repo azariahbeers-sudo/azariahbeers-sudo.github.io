@@ -517,6 +517,37 @@
       0% { transform: scale(1.25); filter: brightness(1.8); }
       100% { transform: scale(1); filter: brightness(1); }
     }
+    #bossBar {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 0.85em;
+    }
+    #bossBarOuter {
+      width: min(200px, 42vw);
+      height: 14px;
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      border-radius: 999px;
+      background: rgba(20, 10, 30, 0.6);
+      overflow: hidden;
+    }
+    #bossBarFill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(to right, #ff5a3c, #ffd23a);
+      transition: width 0.15s ease-out;
+    }
+    #powerLine {
+      display: none;
+      margin-top: 8px;
+      width: max-content;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(216, 35, 42, 0.8);
+      color: #fff;
+      font-size: 0.85em;
+    }
     .pip.on.green { background: #6cc24a; }
     .pip.on.yellow { background: #f7b32b; }
     .pip.on.red { background: #e8443a; }
@@ -844,6 +875,11 @@
     <div id="health">
       <span class="label">Health</span>
       <div id="healthBar"></div>
+    </div>
+    <div id="powerLine"></div>
+    <div id="bossBar">
+      <span class="label">👹 BOSS</span>
+      <div id="bossBarOuter"><div id="bossBarFill"></div></div>
     </div>
     <div id="scoreboard"></div>
   </div>

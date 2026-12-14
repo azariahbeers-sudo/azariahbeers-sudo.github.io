@@ -77,6 +77,31 @@ const BALLOON_COINS = 10;      // coins for popping a balloon
 const ENEMY_COINS = 75;        // coins for shooting down a computer enemy plane
 const MULTIPLAYER_KILL_COINS = 75; // coins for shooting down another player
 
+// Power-up boxes: fly through a spinning gift box to gain a power.
+// Shield, Turbo and Rapid Guns last POWERUP_DURATION seconds; Repair is instant.
+const POWERUP_COUNT = 12;        // how many power-up boxes float around the globe
+const POWERUP_PICKUP_RADIUS = 9; // fly this close to a box to collect it
+const POWERUP_RESPAWN = 20;      // seconds until a collected box appears again somewhere new
+const POWERUP_DURATION = 10;     // seconds Shield / Turbo / Rapid Guns last
+const POWERUP_COINS = 15;        // coins for collecting a power-up box
+const TURBO_MUL = 1.6;           // Turbo multiplies your speed by this
+const RAPID_INTERVAL = 0.07;     // seconds between shots with Rapid Guns (normally 0.16)
+const REPAIR_AMOUNT = 6;         // health points a Repair power-up gives back
+
+// Become an Ace: every ACE_KILLS shot-down enemy planes teleports you to the
+// Boss Dimension. Beat the giant boss plane there and a portal opens home.
+const ACE_KILLS = 5;             // enemy planes to shoot down to become an Ace
+const BOSS_HEALTH = 20;          // hits needed to shoot the boss down
+const BOSS_SCALE = 3;            // the boss is this many times bigger than a normal plane
+const BOSS_HIT_RADIUS = 11;      // your bullets must come this close to hit the boss
+const BOSS_CHASE_SPEED = 55;     // boss flying speed (your plane does 60)
+const BOSS_TURN_RATE = 1.0;      // how fast the boss swings round
+const BOSS_FIRE_INTERVAL = 0.45; // seconds between the boss's shots
+const BOSS_SHOOT_DISTANCE = 170; // the boss opens fire when you are this close
+const BOSS_POINTS = 1000;        // arcade points for shooting the boss down
+const BOSS_TIME = 15;            // seconds the boss adds to the arcade clock
+const BOSS_COINS = 300;          // coins for shooting the boss down
+
 const SKY_TOP = 0x2f7fe0;      // blue at the top of the sky
 const SKY_HORIZON = 0xd4f0ff;  // pale blue near the horizon
 
@@ -1037,7 +1062,7 @@ function updateRings(dt) {
     // Did the plane pass through the flat face of the ring during this frame?
     // `side` says how far in front of (+) or behind (-) the face the plane is.
     const side = ringSide.copy(plane.pos).sub(ring.position).dot(ring.facing);
-    if (inMenu || gameOver) { // nothing counts while the menu is showing, or after the game has ended
+    if (inMenu || gameOver || inBossDimension) { // nothing counts while the menu is showing, after the game has ended, or in the boss dimension
       ring.lastSide = side;
       continue;
     }
@@ -1056,6 +1081,202 @@ function updateRings(dt) {
       }
     }
     ring.lastSide = side;
+  }
+}
+
+// ---- Power-up boxes ----
+// Fly through a spinning gift box to gain a power. The box colour and the
+// floating emoji tell you which power you will get:
+//   shield (blue)   -> blocks enemy bullets for a while
+//   turbo (orange)  -> fly much faster for a while
+//   rapid (red)     -> guns fire much faster for a while
+//   repair (green)  -> mends the plane straight away
+// Each box is: 'growing' -> 'alive' -> 'collected' -> 'gone' -> 'growing' ...
+const POWER_TYPES = [
+  { id: 'shield', emoji: '🛡️', name: 'Shield', color: 0x3a86ff },
+  { id: 'turbo', emoji: '⚡', name: 'Turbo', color: 0xff9f1c },
+  { id: 'rapid', emoji: '💥', name: 'Rapid Guns', color: 0xe63946 },
+  { id: 'repair', emoji: '❤️', name: 'Repair', color: 0x2ec44f },
+];
+let shieldTime = 0; // seconds of shield left (0 = no shield)
+let turboTime = 0;  // seconds of turbo left
+let rapidTime = 0;  // seconds of rapid guns left
+const powerLine = document.getElementById('powerLine');
+let shownPower = '';
+
+// Shows the powers you have right now in the HUD, with a countdown.
+function showPowerLine() {
+  const active = [];
+  if (shieldTime > 0) active.push(`🛡️ Shield ${Math.ceil(shieldTime)}s`);
+  if (turboTime > 0) active.push(`⚡ Turbo ${Math.ceil(turboTime)}s`);
+  if (rapidTime > 0) active.push(`💥 Rapid Guns ${Math.ceil(rapidTime)}s`);
+  const text = active.join(' · ');
+  if (text === shownPower) return; // nothing changed since last frame
+  shownPower = text;
+  powerLine.textContent = text;
+  powerLine.style.display = text ? 'block' : 'none';
+}
+
+// Draws an emoji on a little canvas so it can float above a box as a picture.
+function emojiTexture(emoji) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.font = '92px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(emoji, 64, 70);
+  return new THREE.CanvasTexture(canvas);
+}
+for (const type of POWER_TYPES) {
+  type.material = flatMaterial(type.color);
+  type.texture = emojiTexture(type.emoji);
+}
+const ribbonMaterial = flatMaterial(0xffffff);
+
+// A visible blue bubble around your plane while the shield is on.
+const shieldBubble = new THREE.Mesh(
+  new THREE.SphereGeometry(6.5, 18, 12),
+  new THREE.MeshBasicMaterial({ color: 0x3a86ff, transparent: true, opacity: 0.22, depthWrite: false }),
+);
+shieldBubble.visible = false;
+scene.add(shieldBubble);
+
+// Paints a box in a power's colours and swaps the emoji floating above it.
+function setBoxType(box, type) {
+  box.type = type;
+  box.paintMeshes.forEach((mesh) => { mesh.material = type.material; });
+  box.sprite.material.map = type.texture;
+  box.sprite.material.needsUpdate = true;
+}
+
+function makePowerBox(type) {
+  const mesh = new THREE.Group();
+  const paintMeshes = [];
+  const body = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 5), type.material);
+  mesh.add(body); paintMeshes.push(body);
+  // White ribbons wrapped round the box.
+  mesh.add(new THREE.Mesh(new THREE.BoxGeometry(5.3, 5.3, 1.4), ribbonMaterial));
+  mesh.add(new THREE.Mesh(new THREE.BoxGeometry(1.4, 5.3, 5.3), ribbonMaterial));
+  // The lid sits on top, with a little knot.
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(5.9, 1.3, 5.9), type.material);
+  lid.position.y = 3.1;
+  mesh.add(lid); paintMeshes.push(lid);
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), ribbonMaterial);
+  knot.position.y = 4.1;
+  mesh.add(knot);
+  // The emoji floats above the box so you can see which power it holds.
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: type.texture, transparent: true }));
+  sprite.position.y = 7.5;
+  sprite.scale.setScalar(6);
+  mesh.add(sprite);
+  scene.add(mesh);
+  return { mesh, paintMeshes, sprite, direction: new THREE.Vector3(0, 1, 0), altitude: 0, phase: Math.random() * 6, state: 'alive', timer: 0, type };
+}
+
+const powerBoxes = [];
+const powerRand = makeRandom(777);
+
+function addPowerBox(direction, altitude, type) {
+  const box = makePowerBox(type);
+  box.direction.copy(direction);
+  box.altitude = altitude;
+  box.mesh.quaternion.setFromUnitVectors(UP, direction);
+  box.mesh.position.copy(direction).multiplyScalar(altitude);
+  powerBoxes.push(box);
+}
+
+function makePowerBoxes() {
+  // The first box floats straight ahead of where you start (past the first
+  // ring and balloon), holding a Shield: an easy first power to try.
+  const ahead = plane.pos.clone();
+  moveAroundGlobe(ahead, START_HEADING.clone(), 0, 320);
+  addPowerBox(ahead.clone().normalize(), GLOBE_RADIUS + CRUISE_ALTITUDE, POWER_TYPES[0]);
+  // The rest are scattered around the globe, not too close to each other.
+  for (let tries = 0; powerBoxes.length < POWERUP_COUNT && tries < 3000; tries++) {
+    const direction = randomDirection(powerRand);
+    const altitude = GLOBE_RADIUS + 24 + powerRand() * 51;
+    const spot = direction.clone().multiplyScalar(altitude);
+    if (powerBoxes.some((b) => b.mesh.position.distanceTo(spot) < 130)) continue;
+    const type = POWER_TYPES[Math.floor(powerRand() * POWER_TYPES.length)];
+    addPowerBox(direction, altitude, type);
+  }
+}
+makePowerBoxes();
+
+// Puts a collected box back in the game, somewhere new, far from the player,
+// holding a new random power.
+function placePowerBoxAgain(box) {
+  const direction = randomDirection(powerRand);
+  while (direction.clone().multiplyScalar(GLOBE_RADIUS + 45).distanceTo(plane.pos) < 300) {
+    direction.copy(randomDirection(powerRand));
+  }
+  box.direction.copy(direction);
+  box.altitude = GLOBE_RADIUS + 24 + powerRand() * 51;
+  box.mesh.position.copy(direction).multiplyScalar(box.altitude);
+  box.mesh.quaternion.setFromUnitVectors(UP, direction);
+  box.mesh.scale.setScalar(0.01);
+  box.mesh.visible = true;
+  setBoxType(box, POWER_TYPES[Math.floor(powerRand() * POWER_TYPES.length)]);
+  box.state = 'growing';
+  box.timer = 0;
+}
+
+// Turns a power on (Repair mends the plane straight away instead).
+function givePower(type) {
+  if (type.id === 'shield') shieldTime = POWERUP_DURATION;
+  else if (type.id === 'turbo') turboTime = POWERUP_DURATION;
+  else if (type.id === 'rapid') rapidTime = POWERUP_DURATION;
+  else if (type.id === 'repair') heal(REPAIR_AMOUNT);
+}
+
+function collectPowerBox(box) {
+  box.state = 'collected';
+  box.timer = 0;
+  givePower(box.type);
+  earnCoins(POWERUP_COINS);
+  const extra = box.type.id === 'repair' ? ` +${REPAIR_AMOUNT} health!` : ` for ${POWERUP_DURATION} seconds!`;
+  showNotice(`${box.type.emoji} ${box.type.name}!${extra}`, 2.5);
+  showPowerLine();
+}
+
+function updatePowerUps(dt) {
+  if (!inMenu && !gameOver) {
+    shieldTime = Math.max(0, shieldTime - dt);
+    turboTime = Math.max(0, turboTime - dt);
+    rapidTime = Math.max(0, rapidTime - dt);
+  }
+  showPowerLine();
+
+  // The shield bubble follows the plane and gently pulses.
+  shieldBubble.visible = shieldTime > 0 && !inMenu && plane.mesh.visible;
+  if (shieldBubble.visible) {
+    shieldBubble.position.copy(plane.pos);
+    shieldBubble.scale.setScalar(1 + Math.sin(performance.now() / 160) * 0.08);
+  }
+
+  for (const box of powerBoxes) {
+    box.timer += dt;
+    if (box.state === 'growing') {
+      const t = Math.min(box.timer / 0.6, 1);
+      box.mesh.scale.setScalar(Math.max(t, 0.01));
+      if (t >= 1) { box.state = 'alive'; box.timer = 0; }
+    } else if (box.state === 'collected') {
+      const t = Math.min(box.timer / 0.3, 1);
+      box.mesh.scale.setScalar(1 + t * 0.6);
+      if (t >= 1) { box.mesh.visible = false; box.state = 'gone'; box.timer = 0; }
+    } else if (box.state === 'gone') {
+      if (box.timer > POWERUP_RESPAWN) placePowerBoxAgain(box);
+      continue;
+    }
+    if (box.state !== 'alive') continue;
+    // Spin slowly and bob up and down so the box catches your eye.
+    box.mesh.position.copy(box.direction).multiplyScalar(box.altitude + Math.sin(box.timer * 1.4 + box.phase) * 2);
+    box.mesh.rotateY(1.2 * dt);
+    // Fly through the box to pick up its power.
+    if (!inMenu && !gameOver && !plane.crashing && plane.pos.distanceTo(box.mesh.position) < POWERUP_PICKUP_RADIUS) {
+      collectPowerBox(box);
+    }
   }
 }
 
@@ -1183,7 +1404,7 @@ function updatePortals(dt) {
   portalFlash.style.opacity = portalFlashTime * 0.85;
 
   for (const portal of portals) {
-    portal.mesh.visible = portal.world === currentWorld;
+    portal.mesh.visible = !inBossDimension && portal.world === currentWorld;
     portal.swirl.material.uniforms.time.value += dt;
     portal.sparkles.rotation.z += dt * (portal.world % 2 === 0 ? 0.5 : -0.5);
     if (!portal.mesh.visible) {
@@ -1286,6 +1507,11 @@ function shootDownEnemy(enemy) {
   shotDownLabel.textContent = shotDown;
   reward(ENEMY_POINTS, ENEMY_TIME);
   earnCoins(ENEMY_COINS);
+  // Every ACE_KILLS kills you become an Ace and are whisked to the boss!
+  if (!multiplayer && !inBossDimension && shotDown % ACE_KILLS === 0) {
+    pendingBossTeleport = true;
+    showNotice('🏅 YOU ARE AN ACE! Get ready...', 2.5);
+  }
 }
 
 function damageEnemy(enemy) {
@@ -1325,6 +1551,10 @@ function heal(amount) {
 
 function hitPlayer() {
   if (gameOver || inMenu) return;
+  if (shieldTime > 0) { // the shield power-up blocks the hit: no damage, no lost time
+    showNotice('🛡️ Shield blocked that hit!', 1.5);
+    return;
+  }
   health = Math.max(0, health - 1);
   showHealth();
   hurtFlash = 1;
@@ -1386,6 +1616,17 @@ function changeTime(seconds) {
 
 // Puts the plane back where the game starts.
 function resetPlane() {
+  shieldTime = 0; turboTime = 0; rapidTime = 0; // powers do not carry over between flights
+  showPowerLine();
+  inBossDimension = false; // a new flight always starts at home, never in the boss dimension
+  pendingBossTeleport = false;
+  boss.state = 'hidden';
+  boss.mesh.visible = false;
+  boss.fire.visible = false;
+  returnPortal.mesh.visible = false;
+  bossBar.style.display = 'none';
+  for (const globe of globes) globe.material.color.set(0xffffff);
+  for (const enemy of enemies) enemy.mesh.visible = enemy.state !== 'gone';
   setWorld(0);
   portalCooldown = 0;
   portalFlashTime = 0;
@@ -1495,6 +1736,11 @@ let playerIsChased = false; // true while at least one enemy is chasing the play
 function updateEnemies(dt) {
   playerIsChased = false;
   if (multiplayer) return; // no computer enemies in a multiplayer game
+  if (inBossDimension) { // normal enemies stay home; only the boss is here
+    for (const enemy of enemies) enemy.mesh.visible = false;
+    warningLabel.style.display = 'none';
+    return;
+  }
 
   for (const enemy of enemies) {
     if (enemy.state === 'gone') {
@@ -1573,6 +1819,222 @@ function updateEnemies(dt) {
   }
 
   warningLabel.style.display = playerIsChased ? 'block' : 'none';
+}
+
+// ---- The Ace boss dimension ----
+// Every ACE_KILLS shot-down enemy planes you become an Ace 🏅 and teleport to
+// a dark dimension with one giant boss plane. Shoot the boss down and a
+// golden portal opens to fly you back to the world you came from.
+let inBossDimension = false;
+let bossDefeated = false;
+let pendingBossTeleport = false; // set on the Ace kill, acted on safely after the frame
+let dimensionReturnWorld = 0;    // the world to fly home to
+const BOSS_COLORS = { body: 0x2b2b3d, stripe: 0xffd23a, engine: 0x14141c, propeller: 0x8a5a2b, pilot: 0x6b4a2f };
+const bossBar = document.getElementById('bossBar');
+const bossBarFill = document.getElementById('bossBarFill');
+
+const bossMesh = makePlane(BOSS_COLORS, 3);
+bossMesh.scale.setScalar(BOSS_SCALE);
+bossMesh.traverse((part) => { if (part.isMesh) part.userData.paint = part.material; });
+const bossFire = new THREE.Mesh(new THREE.OctahedronGeometry(1.3, 0), fireMaterial);
+bossFire.position.set(0, 0.2, -1.4);
+bossFire.visible = false;
+bossMesh.add(bossFire);
+bossMesh.visible = false; // hidden until you become an Ace
+scene.add(bossMesh);
+const boss = {
+  mesh: bossMesh, fire: bossFire,
+  pos: new THREE.Vector3(0, GLOBE_RADIUS + 55, 0), up: new THREE.Vector3(0, 1, 0),
+  heading: new THREE.Vector3(1, 0, 0), bank: 0, pitch: 0, speed: BOSS_CHASE_SPEED,
+  cruise: 55, state: 'hidden', health: BOSS_HEALTH, fireCooldown: 1, hitFlash: 0, timer: 0, wander: 0,
+};
+
+// The golden portal home, built by the portal maker then moved into place
+// where the boss was shot down. Hidden until the boss is beaten.
+const returnPortal = makePortal(-1, 0xffdf62);
+returnPortal.mesh.visible = false;
+
+function showBossHealth() {
+  bossBarFill.style.width = `${Math.max(0, (boss.health / BOSS_HEALTH) * 100)}%`;
+  bossBar.style.display = inBossDimension && boss.state !== 'hidden' && boss.state !== 'gone' ? 'flex' : 'none';
+}
+
+// Moves the player's plane somewhere else, clears old shots and crossings.
+function teleportPlaneTo(position, headingDir) {
+  plane.pos.copy(position);
+  plane.prevPos.copy(plane.pos);
+  plane.up.copy(plane.pos).normalize();
+  plane.heading.copy(headingDir).addScaledVector(plane.up, -headingDir.dot(plane.up)).normalize();
+  plane.bank = 0;
+  plane.pitch = 0;
+  plane.looping = false;
+  plane.loopAngle = 0;
+  cameraHeading.copy(plane.heading);
+  cameraUp.copy(plane.up);
+  for (const bullet of [...bullets, ...enemyBullets]) {
+    bullet.life = 0;
+    bullet.mesh.visible = false;
+  }
+  for (const ring of rings) ring.lastSide = null;
+  for (const portal of portals) portal.lastSide = null;
+  returnPortal.lastSide = null;
+  portalCooldown = 1.5; // no portal crossings for a moment, so we do not bounce straight back through
+  portalFlashTime = 1;  // bright flash, like flying through a portal
+}
+
+// Puts the boss in front of the player, facing them, ready to fight.
+function spawnBoss() {
+  const ahead = plane.pos.clone();
+  moveAroundGlobe(ahead, plane.heading.clone(), 0, 320);
+  boss.pos.copy(ahead).normalize().multiplyScalar(GLOBE_RADIUS + 55);
+  boss.up.copy(boss.pos).normalize();
+  boss.heading.copy(plane.heading).negate().addScaledVector(boss.up, -boss.heading.dot(boss.up)).normalize();
+  boss.bank = 0;
+  boss.pitch = 0;
+  boss.speed = BOSS_CHASE_SPEED;
+  boss.cruise = 55;
+  boss.health = BOSS_HEALTH;
+  boss.state = 'chase';
+  boss.fireCooldown = 1;
+  boss.hitFlash = 0;
+  boss.timer = 0;
+  boss.mesh.visible = true;
+  boss.fire.visible = false;
+  placePlaneModel(boss.mesh, boss.pos, boss.up, boss.heading, 0, 0);
+  showBossHealth();
+}
+
+function enterBossDimension() {
+  dimensionReturnWorld = currentWorld;
+  inBossDimension = true;
+  bossDefeated = false;
+  returnPortal.mesh.visible = false;
+  // Appear on the far side of the globe from where you started.
+  const destUp = START_UP.clone().negate();
+  teleportPlaneTo(destUp.multiplyScalar(GLOBE_RADIUS + CRUISE_ALTITUDE), START_HEADING.clone());
+  // Dark dimension colours: purple sky, tinted globe, red sun.
+  sky.material.uniforms.topColor.value.set(0x160a2e);
+  sky.material.uniforms.horizonColor.value.set(0x6e2b52);
+  scene.fog.color.set(0x6e2b52);
+  clouds.material.color.set(0x8f76b8);
+  sun.color.set(0xff9a7a);
+  globes[currentWorld].material.color.set(0xc7a6ff);
+  worldLabel.textContent = '👹 Boss Dimension — shoot down the boss plane!';
+  spawnBoss();
+  showNotice('🏅 ACE! Welcome to the Boss Dimension! Shoot down the giant boss plane! 👹', 5);
+}
+
+function openReturnPortal() {
+  const facing = boss.heading.clone();
+  const position = boss.pos.clone().addScaledVector(facing, 180);
+  position.normalize().multiplyScalar(GLOBE_RADIUS + 55);
+  returnPortal.facing.copy(facing);
+  returnPortal.position.copy(position);
+  returnPortal.mesh.quaternion.setFromUnitVectors(FORWARD, facing);
+  returnPortal.lastSide = null;
+  returnPortal.mesh.visible = true;
+}
+
+function exitBossDimension() {
+  inBossDimension = false;
+  boss.state = 'hidden';
+  boss.mesh.visible = false;
+  boss.fire.visible = false;
+  returnPortal.mesh.visible = false;
+  for (const globe of globes) globe.material.color.set(0xffffff);
+  setWorld(dimensionReturnWorld); // puts the sky and globe colours back to normal
+  bossBar.style.display = 'none';
+  const exit = portals[currentWorld];
+  teleportPlaneTo(exit.position.clone().addScaledVector(exit.facing, 55), exit.facing);
+  showNotice(`🏠 Home again in ${WORLD_NAMES[currentWorld]}! Great flying, Ace! 🏅`, 5);
+}
+
+function damageBoss() {
+  if (!inBossDimension || boss.state === 'hidden' || boss.state === 'falling' || boss.state === 'gone') return;
+  boss.health--;
+  boss.hitFlash = 0.12;
+  showBossHealth();
+  if (boss.health > 0) return;
+  boss.state = 'falling';
+  boss.timer = 0;
+  bossDefeated = true;
+  reward(BOSS_POINTS, BOSS_TIME);
+  earnCoins(BOSS_COINS);
+  openReturnPortal();
+  showNotice('👹 BOSS SHOT DOWN! Fly through the golden portal to go home! 🏠', 5);
+}
+
+function updateBoss(dt) {
+  if (!inBossDimension || multiplayer) return;
+  if (boss.state === 'hidden') return;
+
+  boss.hitFlash -= dt;
+  boss.mesh.traverse((part) => {
+    if (part.userData.paint) part.material = boss.hitFlash > 0 ? hitMaterial : part.userData.paint;
+  });
+
+  if (boss.state === 'falling') {
+    updateFallingEnemy(boss, dt);
+    if (boss.state === 'gone') showBossHealth(); // hides the boss bar
+    warningLabel.style.display = 'none';
+    return;
+  }
+  if (boss.state === 'gone') return;
+
+  // The boss always chases you, aiming where you will be when its bullets arrive.
+  warningLabel.style.display = gameOver ? 'none' : 'block';
+  toPlayer.copy(plane.pos).sub(boss.pos);
+  const distance = toPlayer.length();
+  boss.speed += (BOSS_CHASE_SPEED - boss.speed) * Math.min(1, 2 * dt);
+  const flightTime = distance / ENEMY_BULLET_SPEED;
+  aimPoint.copy(plane.pos);
+  aimHeading.copy(plane.heading);
+  moveAroundGlobe(aimPoint, aimHeading, plane.pitch, plane.speed * flightTime);
+  toAim.copy(aimPoint).sub(boss.pos);
+  wanted.copy(toAim).addScaledVector(boss.up, -toAim.dot(boss.up)).normalize();
+  const swing = Math.atan2(
+    swingVector.crossVectors(boss.heading, wanted).dot(boss.up),
+    boss.heading.dot(wanted),
+  );
+  const wantedBank = THREE.MathUtils.clamp(-swing * 1.6, -MAX_BANK, MAX_BANK);
+  let wantedPitch = Math.asin(THREE.MathUtils.clamp(toAim.dot(boss.up) / toAim.length(), -1, 1));
+  limitPitch(boss.pos, boss.up);
+  wantedPitch = THREE.MathUtils.clamp(wantedPitch, lowestPitch, highestPitch);
+  boss.bank += (wantedBank - boss.bank) * Math.min(1, 3 * dt);
+  boss.pitch += (wantedPitch - boss.pitch) * Math.min(1, 3 * dt);
+  boss.heading.applyAxisAngle(boss.up, -Math.sin(boss.bank) * BOSS_TURN_RATE * dt);
+  moveAroundGlobe(boss.pos, boss.heading, boss.pitch, boss.speed * dt);
+  boss.up.copy(boss.pos).normalize();
+  placePlaneModel(boss.mesh, boss.pos, boss.up, boss.heading, boss.pitch, boss.bank);
+  boss.mesh.userData.propeller.rotation.z += 45 * dt;
+
+  // The boss fires more often than a normal enemy plane.
+  boss.fireCooldown -= dt;
+  const pointingAtPlayer = modelFwd.dot(toAim) / toAim.length() > 0.978;
+  if (!gameOver && !inMenu && distance < BOSS_SHOOT_DISTANCE && boss.fireCooldown <= 0 && pointingAtPlayer) {
+    fireEnemyBullet(boss, aimPoint);
+    boss.fireCooldown = BOSS_FIRE_INTERVAL;
+  }
+}
+
+function updateReturnPortal(dt) {
+  returnPortal.swirl.material.uniforms.time.value += dt;
+  returnPortal.sparkles.rotation.z += dt * 0.8;
+  if (!returnPortal.mesh.visible) return;
+  const side = portalSide.copy(plane.pos).sub(returnPortal.position).dot(returnPortal.facing);
+  if (inMenu || gameOver || plane.crashing || plane.down) {
+    returnPortal.lastSide = side;
+    return;
+  }
+  if (returnPortal.lastSide !== null && side !== 0 && Math.sign(side) !== Math.sign(returnPortal.lastSide)) {
+    const t = returnPortal.lastSide / (returnPortal.lastSide - side);
+    portalCrossing.copy(plane.pos).sub(plane.prevPos).multiplyScalar(t).add(plane.prevPos);
+    if (portalCrossing.distanceTo(returnPortal.position) < PORTAL_RADIUS - 2) {
+      exitBossDimension();
+      return;
+    }
+  }
+  returnPortal.lastSide = side;
 }
 
 // ---- Bullets ----
@@ -2463,27 +2925,47 @@ function sendMyState(dt) {
   });
 }
 
-// An arrow on the edge of the screen that points to the nearest other player,
-// so you can find each other.
+// An arrow on the edge of the screen that points to the nearest other player
+// (multiplayer, so you can find each other) or, on your own, to the nearest
+// Turbo power-up box, so you can hunt it down.
 const finderPoint = new THREE.Vector3();
 function updateFinder() {
-  let nearest = null;
+  let targetPos = null;
+  let targetLabel = '';
   let nearestDistance = Infinity;
-  for (const other of remotePlayers.values()) {
-    if (other.world !== currentWorld || !other.hasState || other.falling || other.down) continue;
-    const distance = other.pos.distanceTo(plane.pos);
-    if (distance < nearestDistance) {
-      nearest = other;
-      nearestDistance = distance;
+  if (multiplayer) {
+    let nearest = null;
+    for (const other of remotePlayers.values()) {
+      if (other.world !== currentWorld || !other.hasState || other.falling || other.down) continue;
+      const distance = other.pos.distanceTo(plane.pos);
+      if (distance < nearestDistance) {
+        nearest = other;
+        nearestDistance = distance;
+      }
     }
+    if (nearest) {
+      targetPos = nearest.pos;
+      targetLabel = `${nearest.name} ${Math.round(nearestDistance)} m`;
+    }
+  } else if (!inMenu && !gameOver) {
+    for (const box of powerBoxes) {
+      if (box.type.id !== 'turbo') continue;
+      if (box.state !== 'alive' && box.state !== 'growing') continue;
+      const distance = box.mesh.position.distanceTo(plane.pos);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        targetPos = box.mesh.position;
+      }
+    }
+    if (targetPos) targetLabel = `⚡ Turbo ${Math.round(nearestDistance)} m`;
   }
-  if (!nearest) {
+  if (!targetPos) {
     finder.style.display = 'none';
     return;
   }
 
-  // Where is that plane on the screen? x = right, y = up, both from -1 to 1.
-  finderPoint.copy(nearest.pos).applyMatrix4(camera.matrixWorldInverse);
+  // Where is that target on the screen? x = right, y = up, both from -1 to 1.
+  finderPoint.copy(targetPos).applyMatrix4(camera.matrixWorldInverse);
   const inFront = finderPoint.z < 0;
   const depth = inFront ? -finderPoint.z : 1;
   const zoom = camera.projectionMatrix.elements[5];
@@ -2504,7 +2986,7 @@ function updateFinder() {
   finder.style.left = `${window.innerWidth / 2 + dx * reach}px`;
   finder.style.top = `${window.innerHeight / 2 - dy * reach}px`;
   finderArrow.style.transform = `rotate(${Math.atan2(dx, dy)}rad)`;
-  finderText.textContent = `${nearest.name} ${Math.round(nearestDistance)} m`;
+  finderText.textContent = targetLabel;
   finder.style.display = 'block';
 }
 
@@ -2624,10 +3106,11 @@ function updateFlight(dt) {
   // Speed: hold B to go faster or V to slow down. Diving also speeds you up
   // a little, and climbing slows you down.
   const throttle = (input.faster ? 1 : 0) - (input.slower ? 1 : 0);
+  const turboMul = turboTime > 0 ? TURBO_MUL : 1; // the Turbo power-up makes every speed faster
   const wantedSpeed = ((throttle > 0 ? BOOST_SPEED : throttle < 0 ? BRAKE_SPEED : PLANE_SPEED)
-    * selectedPlaneDef.speedMul)
+    * selectedPlaneDef.speedMul * turboMul)
     - Math.sin(plane.pitch) * DIVE_BOOST;
-  plane.speed += (THREE.MathUtils.clamp(wantedSpeed, MIN_SPEED, MAX_SPEED * selectedPlaneDef.speedMul) - plane.speed) * Math.min(1, 1.5 * dt);
+  plane.speed += (THREE.MathUtils.clamp(wantedSpeed, MIN_SPEED, MAX_SPEED * selectedPlaneDef.speedMul * turboMul) - plane.speed) * Math.min(1, 1.5 * dt);
 
   // A banked plane turns: roll right and the nose swings right.
   plane.heading.applyAxisAngle(plane.up, -Math.sin(plane.bank) * TURN_RATE * selectedPlaneDef.turnMul * dt);
@@ -2690,7 +3173,7 @@ function updateBullets(dt) {
   // Hold Space to keep firing. Two guns, so two bullets per shot.
   fireCooldown -= dt;
   if (input.fire && !plane.looping && !gameOver && fireCooldown <= 0) {
-    fireCooldown = FIRE_INTERVAL;
+    fireCooldown = rapidTime > 0 ? RAPID_INTERVAL : FIRE_INTERVAL; // Rapid Guns fire much faster
     flashTime = 0.06;
     flash.rotation.z = Math.random() * Math.PI;
     for (const side of [-1, 1]) {
@@ -2726,6 +3209,14 @@ function updateBullets(dt) {
           bullet.life = 0;
           break;
         }
+      }
+    }
+
+    // ...or the boss plane (in the boss dimension).
+    if (bullet.life > 0 && inBossDimension && (boss.state === 'chase' || boss.state === 'patrol')) {
+      if (passesClose(bullet.from, bullet.mesh.position, boss.pos, BOSS_HIT_RADIUS)) {
+        damageBoss();
+        bullet.life = 0;
       }
     }
 
@@ -3127,7 +3618,14 @@ function update(dt) {
   updatePortals(dt);
   updateBullets(dt);
   updateRings(dt);
+  updatePowerUps(dt);
   updateEnemies(dt);
+  updateBoss(dt);
+  updateReturnPortal(dt);
+  if (pendingBossTeleport) { // you just became an Ace: off to the boss dimension!
+    pendingBossTeleport = false;
+    enterBossDimension();
+  }
   updateEnemyBullets(dt);
   updateBalloons(dt);
   updateCamera(dt);
@@ -3138,8 +3636,8 @@ function update(dt) {
   if (multiplayer) {
     sendMyState(dt);
     updateRemotePlayers(dt);
-    updateFinder();
   }
+  updateFinder(); // points to the nearest player online, or the nearest Turbo box offline
 
   // The red "you have been hit" glow fades away.
   hurtFlash = Math.max(0, hurtFlash - dt * 2.5);
