@@ -636,6 +636,7 @@ try {
 
 const achievementsScreen = document.getElementById('achievements');
 const achievementsButtonDesc = document.getElementById('achievementsButtonDesc');
+const achievementsFabCount = document.getElementById('achievementsFabCount');
 const achievementSummary = document.getElementById('achievementSummary');
 const achievementGrid = document.getElementById('achievementGrid');
 const achievementToast = document.getElementById('achievementToast');
@@ -668,6 +669,7 @@ function achievementProgress(def) {
 
 function updateAchievementsButton() {
   achievementsButtonDesc.textContent = `${unlockedAchievements.size} of ${ACHIEVEMENTS.length} unlocked`;
+  achievementsFabCount.textContent = `${unlockedAchievements.size}/${ACHIEVEMENTS.length}`;
   achievementSummary.textContent = `${unlockedAchievements.size} / ${ACHIEVEMENTS.length} unlocked`;
 }
 
@@ -757,9 +759,12 @@ function collectAchievementPower(type) {
 }
 
 function openAchievements() {
-  if (!inMenu) return;
-  hideShop();
-  document.getElementById('menu').style.display = 'none';
+  if (achievementsScreen.style.display === 'flex') return;
+  if (inMenu) {
+    hideShop();
+    document.getElementById('lobby').style.display = 'none';
+    document.getElementById('menu').style.display = 'none';
+  }
   achievementsScreen.style.display = 'flex';
   checkAchievements();
   drawAchievements();
@@ -770,8 +775,14 @@ function hideAchievements() {
   if (inMenu) document.getElementById('menu').style.display = 'flex';
 }
 
+function toggleAchievements() {
+  if (achievementsScreen.style.display === 'flex') hideAchievements();
+  else openAchievements();
+}
+
 document.getElementById('achievementsButton').addEventListener('click', openAchievements);
 document.getElementById('achievementsBack').addEventListener('click', hideAchievements);
+document.getElementById('achievementsFab').addEventListener('click', toggleAchievements);
 updateAchievementsButton();
 drawAchievements();
 checkAchievements();
@@ -2320,7 +2331,11 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'Digit1' || event.code === 'Numpad1') startMode('arcade');
     if (event.code === 'Digit2' || event.code === 'Numpad2') startMode('free');
     if ((event.code === 'Digit3' || event.code === 'Numpad3') && !event.repeat) toggleShop();
-    if ((event.code === 'Digit4' || event.code === 'Numpad4') && !event.repeat) openAchievements();
+  }
+  if ((event.code === 'Digit4' || event.code === 'Numpad4') && !event.repeat) toggleAchievements();
+  if (event.code === 'Escape' && achievementsScreen.style.display === 'flex') {
+    hideAchievements();
+    return;
   }
   if (event.code === 'Escape' && multiplayer) location.reload(); // leave the multiplayer game
   if (event.code === 'KeyM' && !event.repeat) toggleMusic(); // M switches the music off or on
@@ -3803,6 +3818,7 @@ document.addEventListener('visibilitychange', () => {
 //  THE GAME LOOP
 // ============================================================
 function update(dt) {
+  if (achievementsScreen.style.display === 'flex') return; // paused while reading medals
   readInput();
 
   // Arcade mode: the clock counts down, and the game ends when it reaches zero.

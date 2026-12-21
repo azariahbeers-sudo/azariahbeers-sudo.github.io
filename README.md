@@ -19,8 +19,10 @@ your lobby colour.
 
 ## Achievements
 
-Open **ACHIEVEMENTS** on the menu (or press `4`) to see 20 goals and your
-progress. They cover flying, rings, balloons, dogfights, loops, portals,
+Open **ACHIEVEMENTS** on the menu, press `4`, or tap the floating 🏅 icon at
+the bottom of the screen to see 20 goals and your progress. The icon shows the
+unlocked count and works during flight too; the game pauses while the panel is
+open. They cover flying, rings, balloons, dogfights, loops, portals,
 power-ups, the plane shop, high scores and multiplayer. Unlocking one shows a
 gold pop-up. Visit all four worlds and try all four powers to complete their
 collections. Unlock the other 19 to earn the final **Sky Legend** crown.

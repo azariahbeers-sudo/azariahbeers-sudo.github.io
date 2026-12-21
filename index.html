@@ -266,6 +266,7 @@
     }
 
     /* ---- Achievements ---- */
+    #achievements { z-index: 12; }
     #achievementSummary {
       color: #ffe36e;
       font-size: clamp(16px, 4vh, 22px);
@@ -302,10 +303,35 @@
     .achievementName { font-weight: bold; }
     .achievementDesc { font-size: 12px; line-height: 1.3; }
     .achievementProgress { color: #ffe9a8; font-size: 11px; font-weight: bold; }
+    #achievementsFab {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 15;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-width: 66px;
+      height: 56px;
+      padding: 0 12px;
+      border: 3px solid #ffe36e;
+      border-radius: 999px;
+      background: rgba(55, 42, 12, 0.88);
+      color: #fff;
+      font-family: inherit;
+      font-size: 24px;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.25);
+    }
+    #achievementsFab:hover, #achievementsFab:focus { background: rgba(126, 91, 15, 0.95); }
+    #achievementsFabCount { font-size: 12px; }
+    body.touch #achievementsFab { right: 50%; transform: translateX(50%); }
     #achievementToast {
       position: fixed;
       right: 18px;
-      bottom: 22px;
+      bottom: 90px;
       z-index: 20;
       display: none;
       width: min(330px, 88vw);
@@ -931,6 +957,9 @@
     <div id="achievementGrid"></div>
     <button class="modeButton small" id="achievementsBack">BACK</button>
   </div>
+  <button id="achievementsFab" aria-label="Open achievements" title="Achievements (4)">
+    🏅 <span id="achievementsFabCount">0/20</span>
+  </button>
   <div id="achievementToast" role="status" aria-live="polite">
     <div class="toastTitle">🏅 ACHIEVEMENT UNLOCKED</div>
     <div class="toastName" id="achievementToastName"></div>
