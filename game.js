@@ -45,18 +45,18 @@ const MAX_HEALTH = 15;       // how many hits your plane can take
 const LOOP_TIME = 2.4;       // seconds a loop-the-loop takes
 const LOOP_RATE = (Math.PI * 2) / LOOP_TIME; // how fast the nose swings round during a loop
 
-const ENEMY_COUNT = 10;            // how many enemy planes patrol the globe
-const ENEMY_PATROL_SPEED = 40;     // how fast an enemy flies when it has not seen you
-const ENEMY_CHASE_SPEED = 50;      // ...and when it is chasing you (your plane does 60)
-const ENEMY_TURN_RATE = 0.8;       // how fast an enemy swings round
+const ENEMY_COUNT = 12;            // how many enemy planes patrol the globe
+const ENEMY_PATROL_SPEED = 45;     // how fast an enemy flies when it has not seen you
+const ENEMY_CHASE_SPEED = 66;      // faster than your normal 60, but slower than your 92 boost
+const ENEMY_TURN_RATE = 1.15;      // how fast an enemy swings round
 const ENEMY_SCALE = 1.4;           // enemy planes are a bit bigger than yours, so they are easier to see
-const ENEMY_HEALTH = 3;            // hits needed to shoot an enemy down
+const ENEMY_HEALTH = 4;            // hits needed to shoot an enemy down
 const ENEMY_HIT_RADIUS = 4.5;      // your bullets must come this close to hit an enemy
-const ENEMY_ENGAGE_DISTANCE = 170; // an enemy starts chasing when you are this close
-const ENEMY_LEAVE_DISTANCE = 260;  // ...and gives up when you are this far away
-const ENEMY_SHOOT_DISTANCE = 120;  // it opens fire when you are this close and in front of its nose
-const ENEMY_FIRE_INTERVAL = 0.7;   // seconds between an enemy's shots
-const ENEMY_BULLET_SPEED = 190;    // enemy bullets are slower than yours, so you can dodge them
+const ENEMY_ENGAGE_DISTANCE = 210; // an enemy starts chasing when you are this close
+const ENEMY_LEAVE_DISTANCE = 310;  // ...and gives up when you are this far away
+const ENEMY_SHOOT_DISTANCE = 150;  // it opens fire when you are this close and in front of its nose
+const ENEMY_FIRE_INTERVAL = 0.5;   // seconds between an enemy's shots
+const ENEMY_BULLET_SPEED = 225;    // still slower than your 280, so you can dodge them
 const ENEMY_BULLET_LIFETIME = 1.0;
 const ENEMY_RESPAWN = 15;          // seconds until a shot-down enemy is replaced
 const PLAYER_HIT_RADIUS = 3;       // enemy bullets must come this close to hit you
@@ -2082,8 +2082,8 @@ function fireEnemyBullet(enemy, target) {
   const length = direction.length();
   direction.multiplyScalar(1 / length);
   bullet.heading.copy(direction).addScaledVector(enemy.up, -direction.dot(enemy.up)).normalize();
-  bullet.heading.applyAxisAngle(enemy.up, (Math.random() - 0.5) * 0.05);
-  bullet.pitch = Math.asin(THREE.MathUtils.clamp(direction.dot(enemy.up), -1, 1)) + (Math.random() - 0.5) * 0.05;
+  bullet.heading.applyAxisAngle(enemy.up, (Math.random() - 0.5) * 0.025);
+  bullet.pitch = Math.asin(THREE.MathUtils.clamp(direction.dot(enemy.up), -1, 1)) + (Math.random() - 0.5) * 0.025;
   bullet.life = ENEMY_BULLET_LIFETIME;
   bullet.mesh.position.copy(enemy.pos).addScaledVector(direction, 3.6 * ENEMY_SCALE);
   bullet.mesh.visible = true;
