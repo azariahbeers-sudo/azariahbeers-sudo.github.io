@@ -17,6 +17,15 @@ coins, owned planes and chosen plane are saved in the browser.
 In multiplayer your plane keeps the shape you bought, coloured with
 your lobby colour.
 
+## Achievements
+
+Open **ACHIEVEMENTS** on the menu (or press `4`) to see 20 goals and your
+progress. They cover flying, rings, balloons, dogfights, loops, portals,
+power-ups, the plane shop, high scores and multiplayer. Unlocking one shows a
+gold pop-up. Visit all four worlds and try all four powers to complete their
+collections. Unlock the other 19 to earn the final **Sky Legend** crown.
+Achievement progress is saved in this browser.
+
 ## Power-up boxes
 
 Fly through a spinning gift box to gain a power (and 🪙15 coins). The box

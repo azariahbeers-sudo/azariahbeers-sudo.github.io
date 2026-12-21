@@ -64,10 +64,10 @@
     #menu > :last-child {
       margin-bottom: auto;
     }
-    #lobby > :first-child, #shop > :first-child {
+    #lobby > :first-child, #shop > :first-child, #achievements > :first-child {
       margin-top: auto;
     }
-    #lobby > :last-child, #shop > :last-child {
+    #lobby > :last-child, #shop > :last-child, #achievements > :last-child {
       margin-bottom: auto;
     }
     #menu .title {
@@ -111,7 +111,7 @@
     }
 
     /* ---- The multiplayer lobby ---- */
-    #lobby, #shop {
+    #lobby, #shop, #achievements {
       position: fixed;
       inset: 0;
       display: none;
@@ -132,7 +132,7 @@
     #lobby > :last-child {
       margin-bottom: auto;
     }
-    #lobby .title, #shop .title {
+    #lobby .title, #shop .title, #achievements .title {
       font-size: clamp(30px, 10vh, 60px);
       font-weight: bold;
       letter-spacing: 4px;
@@ -264,6 +264,64 @@
       font-weight: bold;
       color: #ffe36e;
     }
+
+    /* ---- Achievements ---- */
+    #achievementSummary {
+      color: #ffe36e;
+      font-size: clamp(16px, 4vh, 22px);
+      font-weight: bold;
+    }
+    #achievementGrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 9px;
+      width: min(850px, 94vw);
+      text-align: left;
+    }
+    .achievementCard {
+      display: grid;
+      grid-template-columns: 38px 1fr;
+      gap: 3px 9px;
+      padding: 10px;
+      box-sizing: border-box;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-radius: 13px;
+      background: rgba(20, 40, 70, 0.65);
+      opacity: 0.62;
+    }
+    .achievementCard.unlocked {
+      border-color: #ffe36e;
+      background: rgba(92, 70, 10, 0.72);
+      opacity: 1;
+    }
+    .achievementIcon {
+      grid-row: 1 / 4;
+      font-size: 28px;
+      line-height: 1.2;
+    }
+    .achievementName { font-weight: bold; }
+    .achievementDesc { font-size: 12px; line-height: 1.3; }
+    .achievementProgress { color: #ffe9a8; font-size: 11px; font-weight: bold; }
+    #achievementToast {
+      position: fixed;
+      right: 18px;
+      bottom: 22px;
+      z-index: 20;
+      display: none;
+      width: min(330px, 88vw);
+      padding: 13px 17px;
+      box-sizing: border-box;
+      border: 3px solid #ffe36e;
+      border-radius: 16px;
+      background: rgba(55, 42, 12, 0.94);
+      color: #fff;
+      box-shadow: 0 5px 20px rgba(0, 0, 0, 0.3);
+      pointer-events: none;
+    }
+    #achievementToast .toastTitle { color: #ffe36e; font-size: 12px; font-weight: bold; }
+    #achievementToast .toastName { margin-top: 3px; font-size: 20px; font-weight: bold; }
+    #achievementToast .toastDesc { margin-top: 3px; font-size: 13px; }
+    body.touch #achievementToast { bottom: 235px; }
 
     /* ---- Things only shown in a multiplayer game ---- */
     #killsLine, #scoreboard, #leaveButton, #voiceButton, #finder, #notice {
@@ -425,7 +483,7 @@
 
     /* On a short screen (a phone held sideways) the menu and lobby use smaller text. */
     @media (max-height: 520px) {
-      #menu, #lobby, #shop {
+      #menu, #lobby, #shop, #achievements {
         gap: 8px;
         padding: 8px;
       }
@@ -450,7 +508,7 @@
       .modeButton .keys, #menu .menuHelp {
         font-size: 2.6vh;
       }
-      #lobby .title, #shop .title {
+      #lobby .title, #shop .title, #achievements .title {
         font-size: 7vh;
       }
       #lobby .field {
@@ -829,8 +887,13 @@
       <span class="desc" id="shopButtonDesc">Buy a faster plane with coins you earn flying.</span>
       <span class="keys">Press 3</span>
     </button>
+    <button class="modeButton" id="achievementsButton">
+      <span class="name">ACHIEVEMENTS</span>
+      <span class="desc" id="achievementsButtonDesc">0 of 20 unlocked</span>
+      <span class="keys">Press 4</span>
+    </button>
     <div class="menuHelp">
-      <span class="forKeys">Keyboard: 1, 2 or 3 &nbsp;&bull;&nbsp; Gamepad: A, X or B</span>
+      <span class="forKeys">Keyboard: 1, 2, 3 or 4 &nbsp;&bull;&nbsp; Gamepad: A, X or B</span>
       <span class="forTouch">Tap a mode to start</span>
     </div>
   </div>
@@ -859,6 +922,19 @@
     <div id="shopCards"></div>
     <div id="shopMessage"></div>
     <button class="modeButton small" id="shopBack">BACK</button>
+  </div>
+
+  <!-- Achievement collection and progress. -->
+  <div id="achievements">
+    <div class="title">ACHIEVEMENTS</div>
+    <div id="achievementSummary">0 / 20 unlocked</div>
+    <div id="achievementGrid"></div>
+    <button class="modeButton small" id="achievementsBack">BACK</button>
+  </div>
+  <div id="achievementToast" role="status" aria-live="polite">
+    <div class="toastTitle">🏅 ACHIEVEMENT UNLOCKED</div>
+    <div class="toastName" id="achievementToastName"></div>
+    <div class="toastDesc" id="achievementToastDesc"></div>
   </div>
 
   <div id="hud">

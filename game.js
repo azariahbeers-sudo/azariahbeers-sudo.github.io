@@ -585,6 +585,197 @@ try {
 }
 let selectedPlaneDef = PLANE_CATALOG.find((p) => p.id === selectedPlaneId) || PLANE_CATALOG[0];
 
+// ============================================================
+//  ACHIEVEMENTS
+//  Lifetime goals are saved in this browser. `stat` goals count actions;
+//  special goals count visited worlds, power types, owned planes or other medals.
+// ============================================================
+const ACHIEVEMENTS = [
+  { id: 'firstFlight', icon: '🛫', name: 'Wheels Up', desc: 'Start your first flight.', stat: 'flights', goal: 1 },
+  { id: 'firstRing', icon: '💍', name: 'Thread the Needle', desc: 'Fly through 1 golden ring.', stat: 'rings', goal: 1 },
+  { id: 'ringRunner', icon: '🌀', name: 'Ring Runner', desc: 'Fly through 25 golden rings.', stat: 'rings', goal: 25 },
+  { id: 'firstBalloon', icon: '🎈', name: 'Balloon Buster', desc: 'Pop 1 hot-air balloon.', stat: 'balloons', goal: 1 },
+  { id: 'balloonBaron', icon: '🎪', name: 'Sky Carnival', desc: 'Pop 25 hot-air balloons.', stat: 'balloons', goal: 25 },
+  { id: 'firstEnemy', icon: '💥', name: 'First Dogfight', desc: 'Shoot down 1 enemy plane.', stat: 'enemies', goal: 1 },
+  { id: 'acePilot', icon: '🏅', name: 'Ace Pilot', desc: 'Shoot down 5 enemy planes.', stat: 'enemies', goal: 5 },
+  { id: 'bossBreaker', icon: '👹', name: 'Boss Breaker', desc: 'Defeat the giant boss plane.', stat: 'bosses', goal: 1 },
+  { id: 'loopPilot', icon: '🔄', name: 'Loop-de-Loop', desc: 'Perform a loop-the-loop.', stat: 'loops', goal: 1 },
+  { id: 'firstPortal', icon: '🌈', name: 'Through the Looking Sky', desc: 'Fly through a sky portal.', stat: 'portals', goal: 1 },
+  { id: 'worldTour', icon: '🌍', name: 'World Tour', desc: 'Visit all 4 worlds.', special: 'worlds', goal: 4 },
+  { id: 'firstPower', icon: '🎁', name: 'Gift Grabber', desc: 'Collect 1 power-up box.', stat: 'powerBoxes', goal: 1 },
+  { id: 'allPowers', icon: '⚡', name: 'Fully Charged', desc: 'Try all 4 power-up types.', special: 'powerTypes', goal: 4 },
+  { id: 'newWings', icon: '🛒', name: 'New Wings', desc: 'Buy a plane in the shop.', stat: 'planesBought', goal: 1 },
+  { id: 'fullHangar', icon: '🛩️', name: 'Full Hangar', desc: 'Own every plane in the shop.', special: 'planesOwned', goal: PLANE_CATALOG.length },
+  { id: 'coinCollector', icon: '🪙', name: 'Coin Cloud', desc: 'Earn 1,000 coins over all your flights.', stat: 'coinsEarned', goal: 1000 },
+  { id: 'multiplayerDebut', icon: '🤝', name: 'Squadron Up', desc: 'Join a multiplayer game.', stat: 'multiplayerFlights', goal: 1 },
+  { id: 'multiplayerWin', icon: '🎯', name: 'Friendly Rival', desc: 'Shoot down another player.', stat: 'multiplayerKills', goal: 1 },
+  { id: 'highScore', icon: '🏆', name: 'High Flyer', desc: 'Score 2,500 points in one Arcade flight.', stat: 'highScore', goal: 2500 },
+  { id: 'skyLegend', icon: '👑', name: 'Sky Legend', desc: 'Unlock all 19 other achievements.', special: 'legend', goal: 19 },
+];
+const ACHIEVEMENT_STATS = [
+  'flights', 'rings', 'balloons', 'enemies', 'bosses', 'loops', 'portals',
+  'powerBoxes', 'planesBought', 'coinsEarned', 'multiplayerFlights', 'multiplayerKills', 'highScore',
+];
+const achievementStats = Object.fromEntries(ACHIEVEMENT_STATS.map((name) => [name, 0]));
+const achievementWorlds = new Set();
+const achievementPowerTypes = new Set();
+let unlockedAchievements = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem('skyAcesAchievements') || '{}');
+  for (const name of ACHIEVEMENT_STATS) {
+    if (Number.isFinite(saved.stats?.[name])) achievementStats[name] = Math.max(0, saved.stats[name]);
+  }
+  for (const world of saved.worlds || []) if (Number.isInteger(world) && world >= 0 && world < WORLD_NAMES.length) achievementWorlds.add(world);
+  for (const type of saved.powerTypes || []) if (typeof type === 'string') achievementPowerTypes.add(type);
+  if (Array.isArray(saved.unlocked)) {
+    unlockedAchievements = new Set(saved.unlocked.filter((id) => ACHIEVEMENTS.some((a) => a.id === id)));
+  }
+} catch {
+  // Saving is optional: achievements still work until this page is closed.
+}
+
+const achievementsScreen = document.getElementById('achievements');
+const achievementsButtonDesc = document.getElementById('achievementsButtonDesc');
+const achievementSummary = document.getElementById('achievementSummary');
+const achievementGrid = document.getElementById('achievementGrid');
+const achievementToast = document.getElementById('achievementToast');
+const achievementToastName = document.getElementById('achievementToastName');
+const achievementToastDesc = document.getElementById('achievementToastDesc');
+const achievementToastQueue = [];
+let achievementToastTimer = null;
+
+function saveAchievements() {
+  try {
+    localStorage.setItem('skyAcesAchievements', JSON.stringify({
+      stats: achievementStats,
+      worlds: [...achievementWorlds],
+      powerTypes: [...achievementPowerTypes],
+      unlocked: [...unlockedAchievements],
+    }));
+  } catch {
+    // Could not save: keep the progress for this session.
+  }
+}
+
+function achievementProgress(def) {
+  if (def.stat) return achievementStats[def.stat] || 0;
+  if (def.special === 'worlds') return achievementWorlds.size;
+  if (def.special === 'powerTypes') return achievementPowerTypes.size;
+  if (def.special === 'planesOwned') return ownedPlaneIds.length;
+  if (def.special === 'legend') return [...unlockedAchievements].filter((id) => id !== 'skyLegend').length;
+  return 0;
+}
+
+function updateAchievementsButton() {
+  achievementsButtonDesc.textContent = `${unlockedAchievements.size} of ${ACHIEVEMENTS.length} unlocked`;
+  achievementSummary.textContent = `${unlockedAchievements.size} / ${ACHIEVEMENTS.length} unlocked`;
+}
+
+function drawAchievements() {
+  achievementGrid.textContent = '';
+  for (const def of ACHIEVEMENTS) {
+    const unlocked = unlockedAchievements.has(def.id);
+    const card = document.createElement('div');
+    card.className = `achievementCard${unlocked ? ' unlocked' : ''}`;
+    const icon = document.createElement('div');
+    icon.className = 'achievementIcon';
+    icon.textContent = unlocked ? def.icon : '🔒';
+    const name = document.createElement('div');
+    name.className = 'achievementName';
+    name.textContent = def.name;
+    const desc = document.createElement('div');
+    desc.className = 'achievementDesc';
+    desc.textContent = def.desc;
+    const progress = document.createElement('div');
+    progress.className = 'achievementProgress';
+    const value = Math.min(achievementProgress(def), def.goal);
+    progress.textContent = unlocked ? 'UNLOCKED ✓' : `${value.toLocaleString()} / ${def.goal.toLocaleString()}`;
+    card.append(icon, name, desc, progress);
+    achievementGrid.appendChild(card);
+  }
+  updateAchievementsButton();
+}
+
+function showNextAchievementToast() {
+  if (achievementToastTimer || achievementToastQueue.length === 0) return;
+  const def = achievementToastQueue.shift();
+  achievementToastName.textContent = `${def.icon} ${def.name}`;
+  achievementToastDesc.textContent = def.desc;
+  achievementToast.style.display = 'block';
+  achievementToastTimer = setTimeout(() => {
+    achievementToast.style.display = 'none';
+    achievementToastTimer = null;
+    showNextAchievementToast();
+  }, 3500);
+}
+
+function unlockAchievement(id) {
+  if (unlockedAchievements.has(id)) return;
+  const def = ACHIEVEMENTS.find((achievement) => achievement.id === id);
+  if (!def) return;
+  unlockedAchievements.add(id);
+  saveAchievements();
+  updateAchievementsButton();
+  if (achievementsScreen.style.display === 'flex') drawAchievements();
+  achievementToastQueue.push(def);
+  showNextAchievementToast();
+}
+
+function checkAchievements() {
+  for (const def of ACHIEVEMENTS) {
+    if (!unlockedAchievements.has(def.id) && achievementProgress(def) >= def.goal) unlockAchievement(def.id);
+  }
+}
+
+function addAchievementStat(stat, amount = 1) {
+  if (!ACHIEVEMENT_STATS.includes(stat) || !Number.isFinite(amount)) return;
+  achievementStats[stat] = Math.max(0, achievementStats[stat] + amount);
+  saveAchievements();
+  checkAchievements();
+}
+
+function recordAchievementHighScore(value) {
+  if (value <= achievementStats.highScore) return;
+  achievementStats.highScore = value;
+  saveAchievements();
+  checkAchievements();
+}
+
+function visitAchievementWorld(world) {
+  if (achievementWorlds.has(world)) return;
+  achievementWorlds.add(world);
+  saveAchievements();
+  checkAchievements();
+}
+
+function collectAchievementPower(type) {
+  addAchievementStat('powerBoxes');
+  if (achievementPowerTypes.has(type)) return;
+  achievementPowerTypes.add(type);
+  saveAchievements();
+  checkAchievements();
+}
+
+function openAchievements() {
+  if (!inMenu) return;
+  hideShop();
+  document.getElementById('menu').style.display = 'none';
+  achievementsScreen.style.display = 'flex';
+  checkAchievements();
+  drawAchievements();
+}
+
+function hideAchievements() {
+  achievementsScreen.style.display = 'none';
+  if (inMenu) document.getElementById('menu').style.display = 'flex';
+}
+
+document.getElementById('achievementsButton').addEventListener('click', openAchievements);
+document.getElementById('achievementsBack').addEventListener('click', hideAchievements);
+updateAchievementsButton();
+drawAchievements();
+checkAchievements();
+
 const coinsLabel = document.getElementById('coins');
 const shopCoinsLabel = document.getElementById('shopCoins');
 const shopButtonDesc = document.getElementById('shopButtonDesc');
@@ -613,6 +804,7 @@ function showCoins() {
 function earnCoins(amount) {
   if (inMenu || gameOver || !(amount > 0)) return;
   coins += amount;
+  addAchievementStat('coinsEarned', amount);
   saveShop();
   showCoins();
 }
@@ -707,6 +899,7 @@ function buyPlane(id) {
   }
   coins -= def.price;
   ownedPlaneIds.push(id);
+  addAchievementStat('planesBought');
   saveShop();
   choosePlane(id);
   shopMessageEl.textContent = `You bought the ${def.name}! Happy flying!`;
@@ -714,6 +907,7 @@ function buyPlane(id) {
 
 function openShop() {
   if (!inMenu) return;
+  hideAchievements();
   document.getElementById('menu').style.display = 'none';
   shopScreen.style.display = 'flex';
   shopMessageEl.textContent = '';
@@ -914,6 +1108,7 @@ function popBalloon(balloon) {
   balloon.timer = 0;
   popped++;
   poppedLabel.textContent = popped;
+  addAchievementStat('balloons');
   reward(BALLOON_POINTS, BALLOON_TIME);
   earnCoins(BALLOON_COINS);
 }
@@ -1075,6 +1270,7 @@ function updateRings(dt) {
         ring.timer = 0;
         ringsFlown++;
         ringsLabel.textContent = ringsFlown;
+        addAchievementStat('rings');
         reward(RING_POINTS, RING_TIME);
         earnCoins(RING_COINS);
         heal(2); // flying through a ring mends the plane a little
@@ -1234,6 +1430,7 @@ function collectPowerBox(box) {
   box.state = 'collected';
   box.timer = 0;
   givePower(box.type);
+  collectAchievementPower(box.type.id);
   earnCoins(POWERUP_COINS);
   const extra = box.type.id === 'repair' ? ` +${REPAIR_AMOUNT} health!` : ` for ${POWERUP_DURATION} seconds!`;
   showNotice(`${box.type.emoji} ${box.type.name}!${extra}`, 2.5);
@@ -1290,6 +1487,7 @@ let portalFlashTime = 0;
 
 function setWorld(index) {
   currentWorld = index;
+  visitAchievementWorld(index);
   for (let i = 0; i < globes.length; i++) globes[i].visible = i === currentWorld;
   const look = WORLD_SKY[currentWorld];
   sky.material.uniforms.topColor.value.set(look.top);
@@ -1372,6 +1570,7 @@ const portalCrossing = new THREE.Vector3();
 
 function travelThroughPortal() {
   setWorld((currentWorld + 1) % WORLD_NAMES.length);
+  addAchievementStat('portals');
   const exit = portals[currentWorld];
 
   // Appear a safe distance beyond the other portal, still moving forwards.
@@ -1505,6 +1704,7 @@ function shootDownEnemy(enemy) {
   enemy.timer = 0;
   shotDown++;
   shotDownLabel.textContent = shotDown;
+  addAchievementStat('enemies');
   reward(ENEMY_POINTS, ENEMY_TIME);
   earnCoins(ENEMY_COINS);
   // Every ACE_KILLS kills you become an Ace and are whisked to the boss!
@@ -1601,6 +1801,7 @@ function reward(points, seconds) {
   if (mode !== 'arcade' || inMenu || gameOver) return;
   score += points;
   scoreLabel.textContent = score;
+  recordAchievementHighScore(score);
   changeTime(seconds);
 }
 
@@ -1647,8 +1848,10 @@ function resetPlane() {
 function startMode(chosen) {
   if (!inMenu || (chosen !== 'arcade' && chosen !== 'free')) return;
   hideShop(); // starting a flight closes the shop if it was open
+  hideAchievements();
   mode = chosen;
   inMenu = false;
+  addAchievementStat('flights');
   document.body.classList.remove('menu');
   document.body.classList.toggle('arcade', mode === 'arcade');
   menuScreen.style.display = 'none';
@@ -1958,6 +2161,7 @@ function damageBoss() {
   boss.state = 'falling';
   boss.timer = 0;
   bossDefeated = true;
+  addAchievementStat('bosses');
   reward(BOSS_POINTS, BOSS_TIME);
   earnCoins(BOSS_COINS);
   openReturnPortal();
@@ -2112,10 +2316,11 @@ const KEY_MAP = {
 
 window.addEventListener('keydown', (event) => {
   startMusic(); // browsers only allow sound after a key press or a click
-  if (inMenu) { // on the menu, 1 starts arcade, 2 starts free flight and 3 opens the shop
+  if (inMenu) { // menu shortcuts: 1 and 2 fly, 3 opens the shop, 4 opens achievements
     if (event.code === 'Digit1' || event.code === 'Numpad1') startMode('arcade');
     if (event.code === 'Digit2' || event.code === 'Numpad2') startMode('free');
     if ((event.code === 'Digit3' || event.code === 'Numpad3') && !event.repeat) toggleShop();
+    if ((event.code === 'Digit4' || event.code === 'Numpad4') && !event.repeat) openAchievements();
   }
   if (event.code === 'Escape' && multiplayer) location.reload(); // leave the multiplayer game
   if (event.code === 'KeyM' && !event.repeat) toggleMusic(); // M switches the music off or on
@@ -2685,6 +2890,8 @@ function startMultiplayer(welcome) {
   myColor = welcome.color;
   multiplayer = true;
   inMenu = false;
+  addAchievementStat('flights');
+  addAchievementStat('multiplayerFlights');
   plane.mesh.userData.paintMaterial.color.set(myColor); // paint your plane
   myNameTag.textContent = myName;
   lobby.style.display = 'none';
@@ -2729,6 +2936,7 @@ function onDestroyed(message) {
   other.fallTime = 0;
   if (message.by === myId) {
     showNotice(`You shot down ${other.name}!`, 2.5);
+    addAchievementStat('multiplayerKills');
     earnCoins(MULTIPLAYER_KILL_COINS);
   }
 }
@@ -3062,9 +3270,10 @@ function updateCrash(dt) {
 }
 
 function startLoop() {
-  if (plane.looping || gameOver || inMenu) return; // already looping, or not flying right now
+  if (plane.looping || gameOver || inMenu || plane.crashing || plane.down) return;
   plane.looping = true;
   plane.loopAngle = plane.pitch; // start from however steeply the plane is already climbing or diving
+  addAchievementStat('loops');
 }
 
 function updateLoop(dt) {
@@ -3659,6 +3868,13 @@ window.skyAces = {
   get ownedPlanes() { return [...ownedPlaneIds]; },
   get selectedPlane() { return selectedPlaneId; },
   earnCoins, buyPlane, choosePlane, openShop,
+  achievements: {
+    definitions: ACHIEVEMENTS,
+    stats: achievementStats,
+    get unlocked() { return [...unlockedAchievements]; },
+    addStat: addAchievementStat,
+    check: checkAchievements,
+  },
   get timeLeft() { return timeLeft; },
   set timeLeft(seconds) { timeLeft = seconds; }, // handy for testing from the browser console
   startMode,
