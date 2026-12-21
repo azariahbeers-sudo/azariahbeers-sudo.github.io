@@ -75,9 +75,23 @@ GitHub Pages serves the built files; it does not run the local Node.js server.
 
 ## Multiplayer
 
-Multiplayer needs the Node.js server, so it only works when you run `npm start`
-and open the game from that server (on this computer or on your Wi-Fi).
-On the live site the MULTIPLAYER button stays switched off.
+For local multiplayer, run `npm start` and open the game from that server (on
+this computer or on your Wi-Fi). For public multiplayer on the live website,
+the included Node.js server needs its own public host.
+
+### Public multiplayer setup (one time)
+
+1. Push the latest code, including `render.yaml`, to GitHub.
+2. Open [Deploy multiplayer server to Render](https://render.com/deploy?repo=https://github.com/azariahbeers-sudo/azariahbeers-sudo.github.io).
+3. Sign in to Render and apply the blueprint. It creates the free Node.js
+   service named `sky-aces-azariah`; no credit card or database is needed.
+4. Wait for Render's deployment, then refresh the live game. Its MULTIPLAYER
+   button connects to `wss://sky-aces-azariah.onrender.com/ws` automatically.
+
+The free server sleeps when nobody uses it. The first visit can take about a
+minute while it wakes; the game retries automatically. If Render gives the
+service a different address, update `PUBLIC_MULTIPLAYER_URL` near the
+multiplayer settings in `game.js`.
 
 Choose MULTIPLAYER on the menu, pick a plane name and a colour, and fly.
 Up to 8 players fit in a game, and no two planes can have the same colour.

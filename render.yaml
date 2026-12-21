@@ -1,0 +1,13 @@
+# Free public Node.js server for GitHub Pages multiplayer.
+# Deploy from https://render.com/deploy?repo=https://github.com/azariahbeers-sudo/azariahbeers-sudo.github.io
+services:
+  - type: web
+    name: sky-aces-azariah
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://azariahbeers-sudo.github.io

@@ -2309,6 +2309,8 @@ window.addEventListener('resize', () => {
 const RESPAWN_SECONDS = 5;          // must be the same as RESPAWN_SECONDS in server.js
 const MULTIPLAYER_HIT_RADIUS = 5.5; // how close a bullet must pass to hit another player
 const NAME_TAG_HEIGHT = 5;          // how far above a plane its name floats
+const PUBLIC_MULTIPLAYER_URL = 'wss://sky-aces-azariah.onrender.com/ws';
+const USE_PUBLIC_SERVER = location.hostname === 'azariahbeers-sudo.github.io';
 
 let socket = null;           // the link to the multiplayer server
 let serverReachable = false; // true once the server has said hello
@@ -2352,7 +2354,8 @@ const myNameTag = createNameTag('');
 function connectToServer() {
   if (socket) return; // already trying, or connected
   try {
-    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    const localUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+    socket = new WebSocket(USE_PUBLIC_SERVER ? PUBLIC_MULTIPLAYER_URL : localUrl);
   } catch {
     return; // this browser cannot make the link
   }
@@ -2369,7 +2372,7 @@ function connectToServer() {
     socket = null;
     serverReachable = false;
     multiplayerButton.disabled = true;
-    multiplayerStatus.textContent = 'no multiplayer server here';
+    multiplayerStatus.textContent = USE_PUBLIC_SERVER ? 'server is waking up — retrying…' : 'no multiplayer server here';
     if (multiplayer) location.reload(); // the game cannot go on without the server
   });
 }
@@ -2482,7 +2485,9 @@ function createVoicePeer(id) {
   const existing = voicePeers.get(id);
   if (existing) return existing;
 
-  const pc = new RTCPeerConnection({ iceServers: [] }); // local players need no outside service
+  // On the internet, STUN helps the two browsers discover a direct audio route.
+  const iceServers = USE_PUBLIC_SERVER ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : [];
+  const pc = new RTCPeerConnection({ iceServers });
   const audio = document.createElement('audio');
   audio.autoplay = true;
   audio.playsInline = true;

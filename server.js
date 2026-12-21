@@ -27,6 +27,12 @@ const PORT = Number(process.env.PORT) || 3000;
 //   HOST=127.0.0.1 node server.js
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT = __dirname; // the folder this file lives in
+// The public GitHub Pages site may use this server's WebSocket. Everything
+// else must still be served by the same host, unless ALLOWED_ORIGINS says so.
+const ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS || 'https://azariahbeers-sudo.github.io')
+    .split(',').map((origin) => origin.trim()).filter(Boolean),
+);
 
 // The addresses other devices on the same Wi-Fi can use to reach this computer.
 function networkAddresses() {
@@ -184,11 +190,12 @@ function announce(message) {
 function startWebSocket(request, socket) {
   const key = request.headers['sec-websocket-key'];
 
-  // Only pages from this server may connect (not pages from other websites).
+  // Pages on this host and the explicitly allowed public site may connect.
   let fromAnotherSite = false;
   try {
-    fromAnotherSite = Boolean(request.headers.origin)
-      && new URL(request.headers.origin).host !== request.headers.host;
+    const origin = request.headers.origin ? new URL(request.headers.origin) : null;
+    fromAnotherSite = Boolean(origin) && origin.host !== request.headers.host
+      && !ALLOWED_ORIGINS.has(origin.origin);
   } catch {
     fromAnotherSite = true;
   }
