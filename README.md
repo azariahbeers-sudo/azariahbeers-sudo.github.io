@@ -97,12 +97,18 @@ the included Node.js server needs its own public host.
 3. Sign in to Render and apply the blueprint. It creates the free Node.js
    service named `sky-aces-azariah`; no credit card or database is needed.
 4. Wait for Render's deployment, then refresh the live game. Its MULTIPLAYER
-   button connects to `wss://sky-aces-azariah.onrender.com/ws` automatically.
+   button uses the public server configured by `PUBLIC_MULTIPLAYER_URL` in
+   `game.js`.
 
 The free server sleeps when nobody uses it. The first visit can take about a
 minute while it wakes; the game retries automatically. If Render gives the
 service a different address, update `PUBLIC_MULTIPLAYER_URL` near the
 multiplayer settings in `game.js`.
+
+A temporary Cloudflare quick tunnel may also be used while testing. That kind
+of server only works while the host computer, Node.js server and tunnel are
+running, and its address can change when the tunnel restarts. Use Render or
+another permanent host for a dependable public address.
 
 Choose MULTIPLAYER on the menu, pick a plane name and a colour, and fly.
 Up to 8 players fit in a game, and no two planes can have the same colour.

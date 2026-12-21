@@ -2529,7 +2529,7 @@ window.addEventListener('resize', () => {
 const RESPAWN_SECONDS = 5;          // must be the same as RESPAWN_SECONDS in server.js
 const MULTIPLAYER_HIT_RADIUS = 5.5; // how close a bullet must pass to hit another player
 const NAME_TAG_HEIGHT = 5;          // how far above a plane its name floats
-const PUBLIC_MULTIPLAYER_URL = 'wss://sky-aces-azariah.onrender.com/ws';
+const PUBLIC_MULTIPLAYER_URL = 'wss://college-middle-adventures-merry.trycloudflare.com/ws';
 const USE_PUBLIC_SERVER = location.hostname === 'azariahbeers-sudo.github.io';
 
 let socket = null;           // the link to the multiplayer server
