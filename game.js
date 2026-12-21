@@ -3401,7 +3401,7 @@ function updateWorld(dt) {
 
 // ============================================================
 //  MUSIC
-//  A punchy "bud bud bu-du" beat, played by the browser's built-in synthesiser,
+//  A punchy "dud dud du-du" beat, played by the browser's built-in synthesiser,
 //  so there is no music file to download. It plays all the time.
 //  Browsers only allow sound after you press a key or click, so the music starts
 //  the first time you do that. Press M to switch it off or on.
@@ -3415,10 +3415,10 @@ function noteFrequency(name) {
 }
 
 // ---- The repeating beat ----
-// Eight hits per bar: "bud bud bu-du, bud bud bu-du".
+// Eight hits per bar: "dud dud du-du, dud dud du-du".
 const BEAT = 60 / 112;
 const BEATS_PER_BAR = 4;
-const BEAT_PATTERN = ['bud', 'bud', 'bud', 'du', 'bud', 'bud', 'bud', 'du'];
+const BEAT_PATTERN = ['dud', 'dud', 'dud', 'du', 'dud', 'dud', 'dud', 'du'];
 
 let audio = null;       // the browser's sound engine (made on the first key press)
 let musicOutput = null; // every drum and bass note is plugged into this
@@ -3476,32 +3476,32 @@ function playNote(frequency, startTime, duration, wave, volume) {
   oscillator.stop(startTime + duration + 0.02);
 }
 
-// The two drum voices in the beat.
-//   'bud' = a deep bass drum that quickly drops in pitch
-//   'du'  = a slightly higher, shorter tom drum
+// The two tom-drum voices in the beat.
+//   'dud' = a rounded medium-pitched drum
+//   'du'  = a slightly higher, shorter drum
 function playDrum(kind, time) {
   const oscillator = audio.createOscillator();
   const loudness = audio.createGain();
-  const isBud = kind === 'bud';
-  oscillator.type = isBud ? 'sine' : 'triangle';
-  oscillator.frequency.setValueAtTime(isBud ? 145 : 115, time);
-  oscillator.frequency.exponentialRampToValueAtTime(isBud ? 45 : 68, time + 0.1);
-  loudness.gain.setValueAtTime(isBud ? 0.38 : 0.25, time);
-  loudness.gain.exponentialRampToValueAtTime(0.001, time + (isBud ? 0.2 : 0.14));
+  const isDud = kind === 'dud';
+  oscillator.type = 'triangle';
+  oscillator.frequency.setValueAtTime(isDud ? 155 : 190, time);
+  oscillator.frequency.exponentialRampToValueAtTime(isDud ? 58 : 85, time + 0.09);
+  loudness.gain.setValueAtTime(isDud ? 0.34 : 0.25, time);
+  loudness.gain.exponentialRampToValueAtTime(0.001, time + (isDud ? 0.16 : 0.12));
   oscillator.connect(loudness).connect(musicOutput);
   oscillator.start(time);
   oscillator.stop(time + 0.22);
 }
 
-// One bar of "bud bud bu-du, bud bud bu-du", with a quiet bass note
-// underneath each bud. Alternate bars use A then G so it does not feel rigid.
+// One bar of "dud dud du-du, dud dud du-du", with a quiet bass note
+// underneath each dud. Alternate bars use A then G so it does not feel rigid.
 function playBeatBar(time, bar) {
   const step = BEAT / 2;
   const root = bar % 2 === 0 ? 'A1' : 'G1';
   for (let i = 0; i < BEAT_PATTERN.length; i++) {
     const hitTime = time + i * step;
     playDrum(BEAT_PATTERN[i], hitTime);
-    if (BEAT_PATTERN[i] === 'bud') {
+    if (BEAT_PATTERN[i] === 'dud') {
       playNote(noteFrequency(root), hitTime, step * 0.75, 'sine', 0.055);
     }
   }
