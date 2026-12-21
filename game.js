@@ -3401,7 +3401,7 @@ function updateWorld(dt) {
 
 // ============================================================
 //  MUSIC
-//  A fast battle march with drums, played by the browser's built-in synthesiser,
+//  A punchy "bud bud bu-du" beat, played by the browser's built-in synthesiser,
 //  so there is no music file to download. It plays all the time.
 //  Browsers only allow sound after you press a key or click, so the music starts
 //  the first time you do that. Press M to switch it off or on.
@@ -3414,36 +3414,14 @@ function noteFrequency(name) {
   return 440 * 2 ** ((NOTE_NUMBERS[letter] - 9) / 12 + (Number(octave) - 4));
 }
 
-// ---- The battle music ----
-// A fast march in a minor key: 168 beats a minute, 4 beats to the bar.
-// One line per bar: [bass root, bass fifth, chord notes, melody notes].
-// A melody note is [note name, how many beats it lasts].
-const BATTLE_BEAT = 60 / 168;
-const BATTLE_BEATS_PER_BAR = 4;
-const BATTLE_SONG = [
-  // first half
-  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['A4', 0.5], ['C5', 0.5], ['E5', 1], ['C5', 0.5], ['E5', 0.5], ['A5', 1]]],
-  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['G5', 0.5], ['E5', 0.5], ['C5', 1], ['E5', 1], ['A4', 1]]],
-  ['F2', 'C3', ['A3', 'C4', 'F4'],   [['F4', 0.5], ['A4', 0.5], ['C5', 1], ['A4', 0.5], ['C5', 0.5], ['F5', 1]]],
-  ['G2', 'D3', ['G3', 'B3', 'D4'],   [['G5', 1], ['D5', 1], ['B4', 1], ['D5', 1]]],
-  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['A4', 0.5], ['C5', 0.5], ['E5', 1], ['C5', 0.5], ['E5', 0.5], ['A5', 1]]],
-  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['G5', 0.5], ['E5', 0.5], ['C5', 1], ['E5', 1], ['A4', 1]]],
-  ['F2', 'C3', ['A3', 'C4', 'F4'],   [['F5', 1], ['E5', 0.5], ['D5', 0.5], ['C5', 1], ['A4', 1]]],
-  ['E2', 'B2', ['G#3', 'B3', 'D4'],  [['B4', 1], ['D5', 1], ['E5', 1], ['G#5', 1]]],
-  // second half
-  ['D3', 'A2', ['A3', 'D4', 'F4'],   [['D5', 0.5], ['F5', 0.5], ['A5', 1], ['F5', 0.5], ['A5', 0.5], ['D6', 1]]],
-  ['D3', 'A2', ['A3', 'D4', 'F4'],   [['C6', 1], ['A5', 1], ['F5', 1], ['D5', 1]]],
-  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['E5', 0.5], ['A5', 0.5], ['C6', 1], ['A5', 0.5], ['E5', 0.5], ['C5', 1]]],
-  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['A4', 1], ['C5', 1], ['E5', 1], ['A5', 1]]],
-  ['F2', 'C3', ['A3', 'C4', 'F4'],   [['F5', 0.5], ['A5', 0.5], ['C6', 1], ['A5', 1], ['F5', 1]]],
-  ['G2', 'D3', ['G3', 'B3', 'D4'],   [['G5', 1], ['B5', 1], ['D6', 1], ['B5', 1]]],
-  ['E2', 'B2', ['G#3', 'B3', 'D4'],  [['E5', 0.5], ['G#5', 0.5], ['B5', 1], ['D6', 1], ['B5', 0.5], ['G#5', 0.5]]],
-  ['A2', 'E3', ['A3', 'C4', 'E4'],   [['A5', 2], ['E5', 1], ['A4', 1]]],
-];
+// ---- The repeating beat ----
+// Eight hits per bar: "bud bud bu-du, bud bud bu-du".
+const BEAT = 60 / 112;
+const BEATS_PER_BAR = 4;
+const BEAT_PATTERN = ['bud', 'bud', 'bud', 'du', 'bud', 'bud', 'bud', 'du'];
 
 let audio = null;       // the browser's sound engine (made on the first key press)
-let musicOutput = null; // every note is plugged into this
-let noiseBuffer = null; // one second of hiss, used to make the drums
+let musicOutput = null; // every drum and bass note is plugged into this
 let musicOn = true;
 let nextBarTime = 0;    // when the next bar of the tune should start
 let nextBar = 0;        // which bar comes next
@@ -3479,11 +3457,6 @@ function startMusic() {
   echoVolume.gain.value = 0.25;
   musicOutput.connect(echo).connect(echoVolume).connect(master);
 
-  // One second of random hiss. The drums are made from short bursts of it.
-  noiseBuffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
-  const hiss = noiseBuffer.getChannelData(0);
-  for (let i = 0; i < hiss.length; i++) hiss[i] = Math.random() * 2 - 1;
-
   nextBarTime = audio.currentTime + 0.1;
   setInterval(scheduleMusic, 100);
 }
@@ -3503,68 +3476,35 @@ function playNote(frequency, startTime, duration, wave, volume) {
   oscillator.stop(startTime + duration + 0.02);
 }
 
-// The drums of the battle music.
-//   'thump'  = a bass drum: a low note that quickly drops in pitch
-//   'rattle' = a snare drum: a short burst of hiss
-//   'tick'   = a hi-hat: a very short, very quiet burst of hiss
+// The two drum voices in the beat.
+//   'bud' = a deep bass drum that quickly drops in pitch
+//   'du'  = a slightly higher, shorter tom drum
 function playDrum(kind, time) {
-  if (kind === 'thump') {
-    const oscillator = audio.createOscillator();
-    const loudness = audio.createGain();
-    oscillator.frequency.setValueAtTime(140, time);
-    oscillator.frequency.exponentialRampToValueAtTime(45, time + 0.12);
-    loudness.gain.setValueAtTime(0.3, time);
-    loudness.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
-    oscillator.connect(loudness).connect(musicOutput);
-    oscillator.start(time);
-    oscillator.stop(time + 0.2);
-    return;
-  }
-
-  const burst = audio.createBufferSource();
-  burst.buffer = noiseBuffer;
-  const filter = audio.createBiquadFilter();
-  filter.type = kind === 'rattle' ? 'bandpass' : 'highpass';
-  filter.frequency.value = kind === 'rattle' ? 1800 : 7000;
+  const oscillator = audio.createOscillator();
   const loudness = audio.createGain();
-  const length = kind === 'rattle' ? 0.14 : 0.04;
-  loudness.gain.setValueAtTime(kind === 'rattle' ? 0.12 : 0.035, time);
-  loudness.gain.exponentialRampToValueAtTime(0.001, time + length);
-  burst.connect(filter).connect(loudness).connect(musicOutput);
-  burst.start(time, Math.random() * 0.5); // start somewhere different each time, so it does not sound the same
-  burst.stop(time + length + 0.02);
+  const isBud = kind === 'bud';
+  oscillator.type = isBud ? 'sine' : 'triangle';
+  oscillator.frequency.setValueAtTime(isBud ? 145 : 115, time);
+  oscillator.frequency.exponentialRampToValueAtTime(isBud ? 45 : 68, time + 0.1);
+  loudness.gain.setValueAtTime(isBud ? 0.38 : 0.25, time);
+  loudness.gain.exponentialRampToValueAtTime(0.001, time + (isBud ? 0.2 : 0.14));
+  oscillator.connect(loudness).connect(musicOutput);
+  oscillator.start(time);
+  oscillator.stop(time + 0.22);
 }
 
-// Plays one bar of the battle music: a fast march with drums.
-function playBattleBar([root, fifth, chord, melody], time) {
-  const halfBeat = BATTLE_BEAT / 2;
-
-  // The bass plays eight quick notes per bar: mostly the root, with the fifth twice.
-  for (let i = 0; i < 8; i++) {
-    const name = i === 3 || i === 7 ? fifth : root;
-    playNote(noteFrequency(name), time + i * halfBeat, halfBeat * 0.6, 'sawtooth', 0.06);
-  }
-
-  // Short chord stabs on beats 2 and 4.
-  for (const beat of [1, 3]) {
-    for (const name of chord) {
-      playNote(noteFrequency(name), time + beat * BATTLE_BEAT, BATTLE_BEAT * 0.35, 'triangle', 0.05);
+// One bar of "bud bud bu-du, bud bud bu-du", with a quiet bass note
+// underneath each bud. Alternate bars use A then G so it does not feel rigid.
+function playBeatBar(time, bar) {
+  const step = BEAT / 2;
+  const root = bar % 2 === 0 ? 'A1' : 'G1';
+  for (let i = 0; i < BEAT_PATTERN.length; i++) {
+    const hitTime = time + i * step;
+    playDrum(BEAT_PATTERN[i], hitTime);
+    if (BEAT_PATTERN[i] === 'bud') {
+      playNote(noteFrequency(root), hitTime, step * 0.75, 'sine', 0.055);
     }
   }
-
-  // The melody on top.
-  let noteTime = time;
-  for (const [name, beats] of melody) {
-    playNote(noteFrequency(name), noteTime, beats * BATTLE_BEAT * 0.9, 'sawtooth', 0.055);
-    noteTime += beats * BATTLE_BEAT;
-  }
-
-  // Drums: thump on beats 1 and 3, rattle on beats 2 and 4, a tick on every half beat.
-  playDrum('thump', time);
-  playDrum('rattle', time + BATTLE_BEAT);
-  playDrum('thump', time + 2 * BATTLE_BEAT);
-  playDrum('rattle', time + 3 * BATTLE_BEAT);
-  for (let i = 0; i < 8; i++) playDrum('tick', time + i * halfBeat);
 }
 
 // Books the next bars of the tune into the sound engine, just before they are needed.
@@ -3574,11 +3514,11 @@ function scheduleMusic() {
 
   while (nextBarTime < audio.currentTime + 0.5) {
     try {
-      playBattleBar(BATTLE_SONG[nextBar], nextBarTime);
+      playBeatBar(nextBarTime, nextBar);
     } finally {
       // Move on to the next bar even if a note went wrong, so one bad note cannot jam the music.
-      nextBarTime += BATTLE_BEATS_PER_BAR * BATTLE_BEAT;
-      nextBar = (nextBar + 1) % BATTLE_SONG.length;
+      nextBarTime += BEATS_PER_BAR * BEAT;
+      nextBar = (nextBar + 1) % 2;
     }
   }
 }
