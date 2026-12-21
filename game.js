@@ -3401,7 +3401,7 @@ function updateWorld(dt) {
 
 // ============================================================
 //  MUSIC
-//  A punchy "dud dud du-du" beat, played by the browser's built-in synthesiser,
+//  An original playful war-march, played by the browser's built-in synthesiser,
 //  so there is no music file to download. It plays all the time.
 //  Browsers only allow sound after you press a key or click, so the music starts
 //  the first time you do that. Press M to switch it off or on.
@@ -3414,14 +3414,22 @@ function noteFrequency(name) {
   return 440 * 2 ** ((NOTE_NUMBERS[letter] - 9) / 12 + (Number(octave) - 4));
 }
 
-// ---- The repeating beat ----
-// Eight hits per bar: "dud dud du-du, dud dud du-du".
-const BEAT = 60 / 112;
+// ---- The war-march ----
+// A brisk, playful four-bar tune: D minor, B flat, F, then C.
+// Each bar is [bass root, bass fifth, brass chord, melody].
+// A melody note is [note name, how many beats it lasts].
+const BEAT = 60 / 144;
 const BEATS_PER_BAR = 4;
-const BEAT_PATTERN = ['dud', 'dud', 'dud', 'du', 'dud', 'dud', 'dud', 'du'];
+const WAR_SONG = [
+  ['D2', 'A2', ['D3', 'F3', 'A3'],   [['A4', 0.5], ['D5', 0.5], ['F5', 1], ['E5', 0.5], ['D5', 0.5], ['A4', 1]]],
+  ['Bb1', 'F2', ['Bb2', 'D3', 'F3'], [['F4', 0.5], ['Bb4', 0.5], ['D5', 1], ['C5', 0.5], ['Bb4', 0.5], ['F4', 1]]],
+  ['F2', 'C3', ['F3', 'A3', 'C4'],   [['A4', 0.5], ['C5', 0.5], ['F5', 1], ['G5', 0.5], ['E5', 0.5], ['C5', 1]]],
+  ['C2', 'G2', ['C3', 'E3', 'G3'],   [['G4', 0.5], ['C5', 0.5], ['E5', 1], ['D5', 0.5], ['C5', 0.5], ['G4', 0.5], ['A4', 0.5]]],
+];
 
 let audio = null;       // the browser's sound engine (made on the first key press)
-let musicOutput = null; // every drum and bass note is plugged into this
+let musicOutput = null; // every instrument is plugged into this
+let noiseBuffer = null; // one second of hiss, used for snares and hi-hats
 let musicOn = true;
 let nextBarTime = 0;    // when the next bar of the tune should start
 let nextBar = 0;        // which bar comes next
@@ -3457,6 +3465,11 @@ function startMusic() {
   echoVolume.gain.value = 0.25;
   musicOutput.connect(echo).connect(echoVolume).connect(master);
 
+  // Short bursts of this noise become snare drums and hi-hats.
+  noiseBuffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  const hiss = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < hiss.length; i++) hiss[i] = Math.random() * 2 - 1;
+
   nextBarTime = audio.currentTime + 0.1;
   setInterval(scheduleMusic, 100);
 }
@@ -3476,34 +3489,69 @@ function playNote(frequency, startTime, duration, wave, volume) {
   oscillator.stop(startTime + duration + 0.02);
 }
 
-// The two tom-drum voices in the beat.
-//   'dud' = a rounded medium-pitched drum
-//   'du'  = a slightly higher, shorter drum
+// Marching percussion: kick and tom are pitched drums; snare and hi-hat use hiss.
 function playDrum(kind, time) {
-  const oscillator = audio.createOscillator();
+  if (kind === 'kick' || kind === 'tom') {
+    const oscillator = audio.createOscillator();
+    const loudness = audio.createGain();
+    const isKick = kind === 'kick';
+    oscillator.type = isKick ? 'sine' : 'triangle';
+    oscillator.frequency.setValueAtTime(isKick ? 150 : 125, time);
+    oscillator.frequency.exponentialRampToValueAtTime(isKick ? 45 : 72, time + 0.1);
+    loudness.gain.setValueAtTime(isKick ? 0.32 : 0.2, time);
+    loudness.gain.exponentialRampToValueAtTime(0.001, time + (isKick ? 0.2 : 0.15));
+    oscillator.connect(loudness).connect(musicOutput);
+    oscillator.start(time);
+    oscillator.stop(time + 0.22);
+    return;
+  }
+
+  const burst = audio.createBufferSource();
+  burst.buffer = noiseBuffer;
+  const filter = audio.createBiquadFilter();
+  filter.type = kind === 'snare' ? 'bandpass' : 'highpass';
+  filter.frequency.value = kind === 'snare' ? 1800 : 7000;
   const loudness = audio.createGain();
-  const isDud = kind === 'dud';
-  oscillator.type = 'triangle';
-  oscillator.frequency.setValueAtTime(isDud ? 155 : 190, time);
-  oscillator.frequency.exponentialRampToValueAtTime(isDud ? 58 : 85, time + 0.09);
-  loudness.gain.setValueAtTime(isDud ? 0.34 : 0.25, time);
-  loudness.gain.exponentialRampToValueAtTime(0.001, time + (isDud ? 0.16 : 0.12));
-  oscillator.connect(loudness).connect(musicOutput);
-  oscillator.start(time);
-  oscillator.stop(time + 0.22);
+  const length = kind === 'snare' ? 0.13 : 0.035;
+  loudness.gain.setValueAtTime(kind === 'snare' ? 0.14 : 0.03, time);
+  loudness.gain.exponentialRampToValueAtTime(0.001, time + length);
+  burst.connect(filter).connect(loudness).connect(musicOutput);
+  burst.start(time, Math.random() * 0.5);
+  burst.stop(time + length + 0.02);
 }
 
-// One bar of "dud dud du-du, dud dud du-du", with a quiet bass note
-// underneath each dud. Alternate bars use A then G so it does not feel rigid.
-function playBeatBar(time, bar) {
-  const step = BEAT / 2;
-  const root = bar % 2 === 0 ? 'A1' : 'G1';
-  for (let i = 0; i < BEAT_PATTERN.length; i++) {
-    const hitTime = time + i * step;
-    playDrum(BEAT_PATTERN[i], hitTime);
-    if (BEAT_PATTERN[i] === 'dud') {
-      playNote(noteFrequency(root), hitTime, step * 0.75, 'sine', 0.055);
+// One bar of driving bass, brass-like chord stabs, a bright melody and drums.
+function playWarBar([root, fifth, chord, melody], time, bar) {
+  const halfBeat = BEAT / 2;
+
+  for (let i = 0; i < 8; i++) {
+    const name = i === 3 || i === 7 ? fifth : root;
+    playNote(noteFrequency(name), time + i * halfBeat, halfBeat * 0.65, 'sawtooth', 0.05);
+  }
+
+  // Syncopated brass stabs give the march its playful battle feel.
+  for (const beat of [0, 1.5, 2, 3]) {
+    for (const name of chord) {
+      playNote(noteFrequency(name), time + beat * BEAT, BEAT * 0.3, 'sawtooth', 0.038);
     }
+  }
+
+  let noteTime = time;
+  for (const [name, beats] of melody) {
+    playNote(noteFrequency(name), noteTime, beats * BEAT * 0.88, 'square', 0.038);
+    noteTime += beats * BEAT;
+  }
+
+  playDrum('kick', time);
+  playDrum('snare', time + BEAT);
+  playDrum('kick', time + 2 * BEAT);
+  playDrum('snare', time + 3 * BEAT);
+  playDrum('tom', time + 3.5 * BEAT);
+  for (let i = 0; i < 8; i++) playDrum('hat', time + i * halfBeat);
+
+  // The fourth bar ends with a little marching-drum fill.
+  if (bar === WAR_SONG.length - 1) {
+    for (const beat of [3, 3.25, 3.5, 3.75]) playDrum('snare', time + beat * BEAT);
   }
 }
 
@@ -3514,11 +3562,11 @@ function scheduleMusic() {
 
   while (nextBarTime < audio.currentTime + 0.5) {
     try {
-      playBeatBar(nextBarTime, nextBar);
+      playWarBar(WAR_SONG[nextBar], nextBarTime, nextBar);
     } finally {
       // Move on to the next bar even if a note went wrong, so one bad note cannot jam the music.
       nextBarTime += BEATS_PER_BAR * BEAT;
-      nextBar = (nextBar + 1) % 2;
+      nextBar = (nextBar + 1) % WAR_SONG.length;
     }
   }
 }
