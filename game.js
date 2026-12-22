@@ -548,10 +548,22 @@ const PLANE_CATALOG = [
     desc: 'A nippy little biplane. Turns much quicker, a touch slower.',
   },
   {
+    id: 'dvii', name: 'Fokker D.VII', price: 250, wingCount: 2, scale: 0.98,
+    speedMul: 1.04, turnMul: 1.12,
+    colors: { body: 0xc94f4f, stripe: 0xf4e4ba, engine: 0x33363b, propeller: 0x8a5a2b, pilot: 0x6b4a2f },
+    desc: 'A sturdy biplane with a nice balance of speed and turning.',
+  },
+  {
     id: 'spitfire', name: 'Spitfire', price: 400, wingCount: 1, scale: 0.92,
     speedMul: 1.12, turnMul: 1.05,
     colors: { body: 0x6b8e5a, stripe: 0xf3e6c4, engine: 0x33363b, propeller: 0x2b2e33, pilot: 0x6b4a2f },
     desc: 'A fast single-wing plane. Great for chasing rings.',
+  },
+  {
+    id: 'spad', name: 'SPAD S.XIII', price: 650, wingCount: 2, scale: 0.96,
+    speedMul: 1.16, turnMul: 1.12,
+    colors: { body: 0x7b4fa3, stripe: 0xffd23a, engine: 0x33363b, propeller: 0x8a5a2b, pilot: 0x6b4a2f },
+    desc: 'A purple biplane that is both quick and agile.',
   },
   {
     id: 'bf109', name: 'Messerschmitt Bf 109', price: 800, wingCount: 1, scale: 0.9,
@@ -560,10 +572,22 @@ const PLANE_CATALOG = [
     desc: 'Very fast, but turns slowly. A racing plane!',
   },
   {
+    id: 'mustang', name: 'P-51 Mustang', price: 1100, wingCount: 1, scale: 0.94,
+    speedMul: 1.3, turnMul: 0.98,
+    colors: { body: 0xb8c4ce, stripe: 0x2455a4, engine: 0x33363b, propeller: 0x33363b, pilot: 0x6b4a2f },
+    desc: 'A sleek silver racer. Very fast, but still pleasant to turn.',
+  },
+  {
     id: 'golden', name: 'Golden Flyer', price: 1500, wingCount: 3, scale: 1.05,
     speedMul: 1.15, turnMul: 1.2,
     colors: { body: 0xf2b134, stripe: 0xfff4dc, engine: 0x8a6a2b, propeller: 0x8a5a2b, pilot: 0x6b4a2f },
     desc: 'A shiny gold triplane. Fast AND turny. The prize plane!',
+  },
+  {
+    id: 'lightning', name: 'P-38 Lightning', price: 2200, wingCount: 1, scale: 1.08,
+    speedMul: 1.4, turnMul: 0.88,
+    colors: { body: 0x3d4756, stripe: 0xff8c42, engine: 0x22262c, propeller: 0x22262c, pilot: 0x6b4a2f },
+    desc: 'The fastest plane in the shop. Big, bold and hard to turn.',
   },
 ];
 

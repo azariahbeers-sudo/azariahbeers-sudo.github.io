@@ -10,9 +10,10 @@ Run `npm start`, then open http://localhost:3000.
 
 Open the PLANE SHOP on the menu (or press `3`). Flying earns coins:
 a ring is 🪙25, a balloon 🪙10 and a shot-down plane 🪙75.
-Spend them on new planes — a quicker-turning Sopwith Camel, a fast
-Spitfire, a very fast Messerschmitt Bf 109, and the shiny Golden Flyer.
-Each plane really flies differently (speed and turning), and your
+Spend them on nine different planes, including the Sopwith Camel, Fokker
+D.VII, Spitfire, SPAD S.XIII, Messerschmitt Bf 109, P-51 Mustang, Golden Flyer
+and the super-fast P-38 Lightning. Each plane really flies differently
+(speed and turning), and your
 coins, owned planes and chosen plane are saved in the browser.
 In multiplayer your plane keeps the shape you bought, coloured with
 your lobby colour.
