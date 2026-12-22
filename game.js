@@ -634,10 +634,20 @@ const ACHIEVEMENTS = [
   { id: 'multiplayerDebut', icon: '🤝', name: 'Squadron Up', desc: 'Join a multiplayer game.', stat: 'multiplayerFlights', goal: 1 },
   { id: 'multiplayerWin', icon: '🎯', name: 'Friendly Rival', desc: 'Shoot down another player.', stat: 'multiplayerKills', goal: 1 },
   { id: 'highScore', icon: '🏆', name: 'High Flyer', desc: 'Score 2,500 points in one Arcade flight.', stat: 'highScore', goal: 2500 },
-  { id: 'skyLegend', icon: '👑', name: 'Sky Legend', desc: 'Unlock all 19 other achievements.', special: 'legend', goal: 19 },
+  { id: 'frequentFlyer', icon: '🧳', name: 'Frequent Flyer', desc: 'Start 25 flights.', stat: 'flights', goal: 25 },
+  { id: 'ringRoyalty', icon: '💎', name: 'Ring Royalty', desc: 'Fly through 100 golden rings.', stat: 'rings', goal: 100 },
+  { id: 'balloonBlizzard', icon: '🌪️', name: 'Balloon Blizzard', desc: 'Pop 100 hot-air balloons.', stat: 'balloons', goal: 100 },
+  { id: 'sharpshooter', icon: '🎯', name: 'Sharpshooter', desc: 'Land 50 hits on enemy planes.', stat: 'enemyHits', goal: 50 },
+  { id: 'loopChampion', icon: '🌀', name: 'Loop Champion', desc: 'Perform 10 loop-the-loops.', stat: 'loops', goal: 10 },
+  { id: 'portalHopper', icon: '🚪', name: 'Portal Hopper', desc: 'Fly through 20 sky portals.', stat: 'portals', goal: 20 },
+  { id: 'boxCollector', icon: '📦', name: 'Box Collector', desc: 'Collect 50 power-up boxes.', stat: 'powerBoxes', goal: 50 },
+  { id: 'bossHunter', icon: '🐲', name: 'Boss Hunter', desc: 'Defeat 5 giant boss planes.', stat: 'bosses', goal: 5 },
+  { id: 'coinTycoon', icon: '💰', name: 'Coin Tycoon', desc: 'Earn 10,000 coins over all your flights.', stat: 'coinsEarned', goal: 10000 },
+  { id: 'skyChampion', icon: '🥇', name: 'Sky Champion', desc: 'Score 10,000 points in one Arcade flight.', stat: 'highScore', goal: 10000 },
+  { id: 'skyLegend', icon: '👑', name: 'Sky Legend', desc: 'Unlock all 29 other achievements.', special: 'legend', goal: 29 },
 ];
 const ACHIEVEMENT_STATS = [
-  'flights', 'rings', 'balloons', 'enemies', 'bosses', 'loops', 'portals',
+  'flights', 'rings', 'balloons', 'enemies', 'enemyHits', 'bosses', 'loops', 'portals',
   'powerBoxes', 'planesBought', 'coinsEarned', 'multiplayerFlights', 'multiplayerKills', 'highScore',
 ];
 const achievementStats = Object.fromEntries(ACHIEVEMENT_STATS.map((name) => [name, 0]));
@@ -1751,6 +1761,7 @@ function shootDownEnemy(enemy) {
 
 function damageEnemy(enemy) {
   enemy.health--;
+  addAchievementStat('enemyHits');
   enemy.hitFlash = 0.12;
   if (enemy.health <= 0) shootDownEnemy(enemy);
 }
