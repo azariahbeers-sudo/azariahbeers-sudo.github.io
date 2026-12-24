@@ -623,10 +623,10 @@ let selectedPlaneDef = PLANE_CATALOG.find((p) => p.id === selectedPlaneId) || PL
 //  in this browser along with your coins and planes.
 // ============================================================
 const UPGRADE_CATALOG = [
-  { id: 'engine', icon: '⚙️', name: 'Engine', desc: 'Flies 5% faster per level.', baseCost: 100, maxLevel: 5 },
-  { id: 'handling', icon: '🪶', name: 'Handling', desc: 'Turns 6% quicker per level.', baseCost: 100, maxLevel: 5 },
-  { id: 'guns', icon: '🔫', name: 'Guns', desc: 'Shoots 8% faster per level.', baseCost: 150, maxLevel: 5 },
-  { id: 'clock', icon: '⏱️', name: 'Clock', desc: 'Arcade rewards add 20% more time per level.', baseCost: 120, maxLevel: 5 },
+  { id: 'engine', icon: '⚙️', name: 'Engine', desc: 'Flies 10% faster per level.', baseCost: 100, maxLevel: 5 },
+  { id: 'handling', icon: '🪶', name: 'Handling', desc: 'Turns 10% quicker per level.', baseCost: 100, maxLevel: 5 },
+  { id: 'guns', icon: '🔫', name: 'Guns', desc: 'Shoots 10% faster per level.', baseCost: 150, maxLevel: 5 },
+  { id: 'clock', icon: '⏱️', name: 'Clock', desc: 'Arcade rewards give 20% more time per level (Arcade only).', baseCost: 120, maxLevel: 5 },
 ];
 const upgradeLevels = Object.fromEntries(UPGRADE_CATALOG.map((def) => [def.id, 0]));
 try {
@@ -646,13 +646,13 @@ function upgradeCost(def) {
   return level >= def.maxLevel ? null : def.baseCost * (level + 1);
 }
 function speedUpgradeMul() {
-  return 1 + 0.05 * getUpgradeLevel('engine');
+  return 1 + 0.1 * getUpgradeLevel('engine');
 }
 function turnUpgradeMul() {
-  return 1 + 0.06 * getUpgradeLevel('handling');
+  return 1 + 0.1 * getUpgradeLevel('handling');
 }
 function gunUpgradeMul() {
-  return 1 - 0.08 * getUpgradeLevel('guns');
+  return 1 - 0.1 * getUpgradeLevel('guns');
 }
 function timeUpgradeMul() {
   return 1 + 0.2 * getUpgradeLevel('clock');
@@ -877,6 +877,7 @@ const shopButtonDesc = document.getElementById('shopButtonDesc');
 const shopScreen = document.getElementById('shop');
 const shopCardsEl = document.getElementById('shopCards');
 const upgradeCardsEl = document.getElementById('upgradeCards');
+const upgradeSummaryEl = document.getElementById('upgradeSummary');
 const shopMessageEl = document.getElementById('shopMessage');
 
 function saveShop() {
@@ -953,7 +954,9 @@ function drawShopCards() {
 
     const stats = document.createElement('div');
     stats.className = 'shopStats';
-    stats.textContent = `Speed ×${def.speedMul} · Turn ×${def.turnMul}`;
+    const totalSpeed = Number((def.speedMul * speedUpgradeMul()).toFixed(2));
+    const totalTurn = Number((def.turnMul * turnUpgradeMul()).toFixed(2));
+    stats.textContent = `Speed ×${totalSpeed} · Turn ×${totalTurn}`;
     card.appendChild(stats);
 
     const button = document.createElement('button');
@@ -1015,11 +1018,17 @@ function drawUpgradeCards() {
       button.disabled = true;
     } else {
       button.textContent = `UPGRADE · 🪙${cost}`;
-      button.disabled = coins < cost;
       button.addEventListener('click', () => buyUpgrade(def.id));
     }
     card.appendChild(button);
     upgradeCardsEl.appendChild(card);
+  }
+  if (upgradeSummaryEl) {
+    const engine = getUpgradeLevel('engine') * 10;
+    const handling = getUpgradeLevel('handling') * 10;
+    const guns = getUpgradeLevel('guns') * 10;
+    const clock = getUpgradeLevel('clock') * 20;
+    upgradeSummaryEl.textContent = `Your bonuses: ⚙️ +${engine}% speed · 🪶 +${handling}% turn · 🔫 +${guns}% fire rate · ⏱️ +${clock}% Arcade time`;
   }
 }
 
@@ -2307,6 +2316,10 @@ function startMode(chosen) {
     showTime();
   }
   if (mode === 'race') startRace();
+  const activeUpgrades = UPGRADE_CATALOG
+    .filter((def) => getUpgradeLevel(def.id) > 0)
+    .map((def) => `${def.icon} ${def.name} Lv${getUpgradeLevel(def.id)}`);
+  if (activeUpgrades.length > 0) showNotice(`Upgrades active: ${activeUpgrades.join(' · ')}`, 3);
 }
 
 function endGame(title) {

@@ -41,10 +41,10 @@ score or time shows up there too).
 At the bottom of the PLANE SHOP you will find four upgrades. They work with
 **every plane** you own, and each upgrade has 5 levels that get more expensive:
 
-- ⚙️ **Engine** — fly 5% faster per level (up to 25% faster)
-- 🪶 **Handling** — turn 6% quicker per level (up to 30% quicker)
-- 🔫 **Guns** — shoot 8% faster per level (up to 40% faster)
-- ⏱️ **Clock** — Arcade rewards add 20% more time per level
+- ⚙️ **Engine** — fly 10% faster per level (up to 50% faster)
+- 🪶 **Handling** — turn 10% quicker per level (up to 50% quicker)
+- 🔫 **Guns** — shoot 10% faster per level (up to 50% faster)
+- ⏱️ **Clock** — Arcade rewards give 20% more time per level
 
 Your upgrade levels are saved in the browser too.
 

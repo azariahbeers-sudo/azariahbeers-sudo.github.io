@@ -26,5 +26,9 @@ test('upgrades are saved and change flying, shooting and Arcade time', () => {
   assert.ok((source.match(/\* speedUpgradeMul\(\)/g) || []).length >= 3, 'Engine upgrade applies to all speed calculations');
   assert.match(source, /selectedPlaneDef\.turnMul \* turnUpgradeMul\(\)/);
   assert.match(source, /\(rapidTime > 0 \? RAPID_INTERVAL : FIRE_INTERVAL\) \* gunUpgradeMul\(\)/);
+  assert.match(source, /return 1 \+ 0\.1 \* getUpgradeLevel\('engine'\)/);
+  assert.match(source, /return 1 \+ 0\.1 \* getUpgradeLevel\('handling'\)/);
+  assert.match(source, /return 1 - 0\.1 \* getUpgradeLevel\('guns'\)/);
+  assert.match(source, /return 1 \+ 0\.2 \* getUpgradeLevel\('clock'\)/);
   assert.match(source, /Math\.round\(seconds \* timeUpgradeMul\(\)\)/);
 });
