@@ -18,6 +18,36 @@ coins, owned planes and chosen plane are saved in the browser.
 In multiplayer your plane keeps the shape you bought, coloured with
 your lobby colour.
 
+## Race mode
+
+Pick **RACE** on the menu (or press `R`). Fourteen small glowing gates are
+set in a zig-zag course around the globe that climbs and dives, and only the
+next gate is shown — the last gate is gold. Fly through all fourteen as fast
+as you can while the race clock counts up. Each gate pays 🪙25, and your
+fastest time is saved in this browser. A green arrow points you toward the
+next gate if it is off screen. The race course is clean: golden rings,
+balloons, gift boxes, enemies and portals sit out race mode.
+
+## Leaderboard
+
+Pick **LEADERBOARD** on the menu (or press `L`) to see your best five Arcade
+scores and fastest five Race times, along with the plane you flew and the
+date. Every Arcade flight that scores points and every finished race can earn
+a place on the board. Records are saved in this browser (and an old best
+score or time shows up there too).
+
+## Upgrades
+
+At the bottom of the PLANE SHOP you will find four upgrades. They work with
+**every plane** you own, and each upgrade has 5 levels that get more expensive:
+
+- ⚙️ **Engine** — fly 5% faster per level (up to 25% faster)
+- 🪶 **Handling** — turn 6% quicker per level (up to 30% quicker)
+- 🔫 **Guns** — shoot 8% faster per level (up to 40% faster)
+- ⏱️ **Clock** — Arcade rewards add 20% more time per level
+
+Your upgrade levels are saved in the browser too.
+
 ## Achievements
 
 Open **ACHIEVEMENTS** on the menu, press `4`, or tap the floating 🏅 icon at

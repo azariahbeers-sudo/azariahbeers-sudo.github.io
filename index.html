@@ -64,10 +64,10 @@
     #menu > :last-child {
       margin-bottom: auto;
     }
-    #lobby > :first-child, #shop > :first-child, #achievements > :first-child {
+    #lobby > :first-child, #shop > :first-child, #achievements > :first-child, #leaderboard > :first-child {
       margin-top: auto;
     }
-    #lobby > :last-child, #shop > :last-child, #achievements > :last-child {
+    #lobby > :last-child, #shop > :last-child, #achievements > :last-child, #leaderboard > :last-child {
       margin-bottom: auto;
     }
     #menu .title {
@@ -111,7 +111,7 @@
     }
 
     /* ---- The multiplayer lobby ---- */
-    #lobby, #shop, #achievements {
+    #lobby, #shop, #achievements, #leaderboard {
       position: fixed;
       inset: 0;
       display: none;
@@ -132,7 +132,7 @@
     #lobby > :last-child {
       margin-bottom: auto;
     }
-    #lobby .title, #shop .title, #achievements .title {
+    #lobby .title, #shop .title, #achievements .title, #leaderboard .title {
       font-size: clamp(30px, 10vh, 60px);
       font-weight: bold;
       letter-spacing: 4px;
@@ -203,17 +203,103 @@
       color: #ffe36e;
       text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
     }
-    #shop .shopHint {
+    #shop .shopHint, #leaderboard .shopHint {
       font-size: clamp(12px, 3.2vh, 15px);
       font-weight: bold;
       opacity: 0.9;
       max-width: 560px;
+    }
+
+    /* ---- Leaderboard: best Arcade scores and Race times ---- */
+    #leaderboardBoards {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: stretch;
+      gap: 12px;
+      width: min(760px, 94vw);
+    }
+    .leaderboardBoard {
+      flex: 1 1 280px;
+      max-width: 370px;
+      padding: 12px;
+      box-sizing: border-box;
+      border: 3px solid rgba(255, 255, 255, 0.85);
+      border-radius: 18px;
+      background: rgba(20, 40, 70, 0.65);
+      text-align: left;
+    }
+    .leaderboardHeading {
+      margin-bottom: 8px;
+      font-size: clamp(15px, 4vh, 19px);
+      font-weight: bold;
+      color: #ffe36e;
+      text-align: center;
+    }
+    #leaderboard .leaderboardList {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .leaderboardRow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.08);
+      font-size: clamp(12px, 3.2vh, 15px);
+      font-weight: bold;
+    }
+    .leaderboardRow.first {
+      background: rgba(255, 210, 58, 0.28);
+    }
+    .leaderboardRank {
+      min-width: 1.7em;
+    }
+    .leaderboardValue {
+      color: #ffe9a8;
+    }
+    .leaderboardMeta {
+      margin-left: auto;
+      font-size: 11px;
+      font-weight: normal;
+      opacity: 0.8;
+      text-align: right;
+    }
+    .leaderboardEmpty {
+      padding: 12px 4px;
+      text-align: center;
+      font-weight: bold;
+      opacity: 0.8;
     }
     #shopCards {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
       gap: 10px;
       width: min(760px, 94vw);
+    }
+    #upgradeCards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      width: min(760px, 94vw);
+    }
+    .shopSectionTitle {
+      margin-top: 6px;
+      font-size: clamp(16px, 4.5vh, 22px);
+      font-weight: bold;
+      letter-spacing: 2px;
+      color: #ffe36e;
+      text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+    }
+    .upgradeCard .upgradeIcon {
+      font-size: clamp(24px, 6vh, 34px);
+      line-height: 1;
+    }
+    .upgradeCard .shopDesc {
+      min-height: 2.7em;
     }
     .shopCard {
       display: flex;
@@ -509,7 +595,7 @@
 
     /* On a short screen (a phone held sideways) the menu and lobby use smaller text. */
     @media (max-height: 520px) {
-      #menu, #lobby, #shop, #achievements {
+      #menu, #lobby, #shop, #achievements, #leaderboard {
         gap: 8px;
         padding: 8px;
       }
@@ -534,7 +620,7 @@
       .modeButton .keys, #menu .menuHelp {
         font-size: 2.6vh;
       }
-      #lobby .title, #shop .title, #achievements .title {
+      #lobby .title, #shop .title, #achievements .title, #leaderboard .title {
         font-size: 7vh;
       }
       #lobby .field {
@@ -553,6 +639,15 @@
       font-size: 1.25em;
     }
     body.arcade #arcadeHud {
+      display: block;
+    }
+    /* ---- Race mode: gate count and clock ---- */
+    #raceHud {
+      display: none;
+      margin-bottom: 6px;
+      font-size: 1.25em;
+    }
+    body.race #raceHud {
       display: block;
     }
     #time.low {
@@ -903,6 +998,11 @@
       <span class="desc">No clock. Fly, practise loops and explore.</span>
       <span class="keys">Press 2</span>
     </button>
+    <button class="modeButton" data-mode="race">
+      <span class="name">RACE</span>
+      <span class="desc">Squeeze through 14 small zig-zag gates as fast as you can. Beat your best time!</span>
+      <span class="keys">Press R</span>
+    </button>
     <button class="modeButton" id="multiplayerButton" disabled>
       <span class="name">MULTIPLAYER</span>
       <span class="desc">Dogfight against other players on your network.</span>
@@ -918,8 +1018,13 @@
       <span class="desc" id="achievementsButtonDesc">0 of 20 unlocked</span>
       <span class="keys">Press 4</span>
     </button>
+    <button class="modeButton" id="leaderboardButton">
+      <span class="name">LEADERBOARD</span>
+      <span class="desc" id="leaderboardButtonDesc">See your best Arcade scores and Race times.</span>
+      <span class="keys">Press L</span>
+    </button>
     <div class="menuHelp">
-      <span class="forKeys">Keyboard: 1, 2, 3 or 4 &nbsp;&bull;&nbsp; Gamepad: A, X or B</span>
+      <span class="forKeys">Keyboard: 1, 2, R, 3, 4 or L &nbsp;&bull;&nbsp; Gamepad: A, X, Y or B</span>
       <span class="forTouch">Tap a mode to start</span>
     </div>
   </div>
@@ -946,8 +1051,28 @@
     <div id="shopCoins">🪙 Coins: 0</div>
     <div class="shopHint">Earn coins by flying through rings (🪙25), popping balloons (🪙10) and shooting down enemy planes (🪙75).</div>
     <div id="shopCards"></div>
+    <div class="shopSectionTitle">UPGRADES</div>
+    <div class="shopHint">Upgrades work with every plane. Each level costs more than the last.</div>
+    <div id="upgradeCards"></div>
     <div id="shopMessage"></div>
     <button class="modeButton small" id="shopBack">BACK</button>
+  </div>
+
+  <!-- Leaderboard: your best Arcade scores and fastest Race times saved in this browser. -->
+  <div id="leaderboard">
+    <div class="title">LEADERBOARD</div>
+    <div id="leaderboardBoards">
+      <div class="leaderboardBoard">
+        <div class="leaderboardHeading">🏆 Best Arcade Scores</div>
+        <div class="leaderboardList" id="arcadeLeaderboard"></div>
+      </div>
+      <div class="leaderboardBoard">
+        <div class="leaderboardHeading">🏁 Fastest Race Times</div>
+        <div class="leaderboardList" id="raceLeaderboard"></div>
+      </div>
+    </div>
+    <div class="shopHint">Your best 5 flights on this browser.</div>
+    <button class="modeButton small" id="leaderboardBack">BACK</button>
   </div>
 
   <!-- Achievement collection and progress. -->
@@ -972,6 +1097,10 @@
     <div id="arcadeHud">
       <div>Score: <span id="score">0</span></div>
       <div class="clock">Time: <span id="time">1:00</span><span id="timePop"></span></div>
+    </div>
+    <div id="raceHud">
+      <div>Gate: <span id="raceGate">1 / 14</span></div>
+      <div class="clock">Time: <span id="raceTime">0:00.0</span></div>
     </div>
     <div>Rings flown through: <span id="rings">0</span></div>
     <div>Balloons popped: <span id="popped">0</span></div>

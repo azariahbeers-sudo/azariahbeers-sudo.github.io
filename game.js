@@ -32,6 +32,13 @@ const RING_COUNT = 50;       // how many golden rings float around the globe
 const RING_RADIUS = 10;      // size of a ring (the hole you fly through is a little smaller)
 const RING_RESPAWN = 25;     // seconds until a collected ring appears again somewhere new
 
+// Race mode: fly through glowing gates in order as fast as you can.
+const RACE_GATE_COUNT = 14;      // gates in one race
+const RACE_GATE_RADIUS = 8;      // the plane must pass this close to the middle of a gate
+const RACE_GATE_SPACING = 250;   // distance from one gate to the next along the course
+const RACE_GATE_OFFSET = 65;     // how far the gates zig-zag left and right of the route
+const RACE_GATE_COINS = 25;      // coins for flying through a race gate
+
 const BALLOON_COUNT = 60;    // how many hot air balloons float around the globe
 const BALLOON_SCALE = 1.25;  // size of a balloon (1 = about as wide as the plane is long)
 const BALLOON_RADIUS = 7.5;  // a bullet this close to the middle of a balloon pops it
@@ -610,6 +617,48 @@ try {
 let selectedPlaneDef = PLANE_CATALOG.find((p) => p.id === selectedPlaneId) || PLANE_CATALOG[0];
 
 // ============================================================
+//  UPGRADES
+//  Four upgrades that work with every plane. Each has maxLevel
+//  steps and gets more expensive every step. Levels are saved
+//  in this browser along with your coins and planes.
+// ============================================================
+const UPGRADE_CATALOG = [
+  { id: 'engine', icon: '⚙️', name: 'Engine', desc: 'Flies 5% faster per level.', baseCost: 100, maxLevel: 5 },
+  { id: 'handling', icon: '🪶', name: 'Handling', desc: 'Turns 6% quicker per level.', baseCost: 100, maxLevel: 5 },
+  { id: 'guns', icon: '🔫', name: 'Guns', desc: 'Shoots 8% faster per level.', baseCost: 150, maxLevel: 5 },
+  { id: 'clock', icon: '⏱️', name: 'Clock', desc: 'Arcade rewards add 20% more time per level.', baseCost: 120, maxLevel: 5 },
+];
+const upgradeLevels = Object.fromEntries(UPGRADE_CATALOG.map((def) => [def.id, 0]));
+try {
+  const savedUpgrades = JSON.parse(localStorage.getItem('skyAcesUpgrades') || '{}');
+  for (const def of UPGRADE_CATALOG) {
+    const level = Math.floor(Number(savedUpgrades[def.id]) || 0);
+    upgradeLevels[def.id] = Math.min(def.maxLevel, Math.max(0, level));
+  }
+} catch {
+  // could not load upgrades: they all start at level 0 for this session
+}
+function getUpgradeLevel(id) {
+  return upgradeLevels[id] || 0;
+}
+function upgradeCost(def) {
+  const level = getUpgradeLevel(def.id);
+  return level >= def.maxLevel ? null : def.baseCost * (level + 1);
+}
+function speedUpgradeMul() {
+  return 1 + 0.05 * getUpgradeLevel('engine');
+}
+function turnUpgradeMul() {
+  return 1 + 0.06 * getUpgradeLevel('handling');
+}
+function gunUpgradeMul() {
+  return 1 - 0.08 * getUpgradeLevel('guns');
+}
+function timeUpgradeMul() {
+  return 1 + 0.2 * getUpgradeLevel('clock');
+}
+
+// ============================================================
 //  ACHIEVEMENTS
 //  Lifetime goals are saved in this browser. `stat` goals count actions;
 //  special goals count visited worlds, power types, owned planes or other medals.
@@ -796,6 +845,7 @@ function openAchievements() {
   if (achievementsScreen.style.display === 'flex') return;
   if (inMenu) {
     hideShop();
+    hideLeaderboard();
     document.getElementById('lobby').style.display = 'none';
     document.getElementById('menu').style.display = 'none';
   }
@@ -826,6 +876,7 @@ const shopCoinsLabel = document.getElementById('shopCoins');
 const shopButtonDesc = document.getElementById('shopButtonDesc');
 const shopScreen = document.getElementById('shop');
 const shopCardsEl = document.getElementById('shopCards');
+const upgradeCardsEl = document.getElementById('upgradeCards');
 const shopMessageEl = document.getElementById('shopMessage');
 
 function saveShop() {
@@ -833,6 +884,7 @@ function saveShop() {
     localStorage.setItem('skyAcesCoins', String(coins));
     localStorage.setItem('skyAcesOwnedPlanes', JSON.stringify(ownedPlaneIds));
     localStorage.setItem('skyAcesPlane', selectedPlaneId);
+    localStorage.setItem('skyAcesUpgrades', JSON.stringify(upgradeLevels));
   } catch {
     // could not save: never mind
   }
@@ -920,6 +972,74 @@ function drawShopCards() {
     card.appendChild(button);
     shopCardsEl.appendChild(card);
   }
+  drawUpgradeCards();
+}
+
+// Makes one card per upgrade under the plane cards in the shop.
+function drawUpgradeCards() {
+  if (!upgradeCardsEl) return;
+  upgradeCardsEl.textContent = '';
+  for (const def of UPGRADE_CATALOG) {
+    const level = getUpgradeLevel(def.id);
+    const maxed = level >= def.maxLevel;
+    const cost = upgradeCost(def);
+    const card = document.createElement('div');
+    card.className = `shopCard upgradeCard${maxed ? ' selected' : ''}`;
+
+    const icon = document.createElement('div');
+    icon.className = 'upgradeIcon';
+    icon.textContent = def.icon;
+    card.appendChild(icon);
+
+    const name = document.createElement('div');
+    name.className = 'shopName';
+    name.textContent = def.name;
+    card.appendChild(name);
+
+    const desc = document.createElement('div');
+    desc.className = 'shopDesc';
+    desc.textContent = def.desc;
+    card.appendChild(desc);
+
+    const pips = [];
+    for (let i = 0; i < def.maxLevel; i++) pips.push(i < level ? '●' : '○');
+    const levelLine = document.createElement('div');
+    levelLine.className = 'shopStats';
+    levelLine.textContent = `Level ${level}/${def.maxLevel}  ${pips.join('')}`;
+    card.appendChild(levelLine);
+
+    const button = document.createElement('button');
+    button.className = 'modeButton small';
+    if (maxed) {
+      button.textContent = 'MAXED ✓';
+      button.disabled = true;
+    } else {
+      button.textContent = `UPGRADE · 🪙${cost}`;
+      button.disabled = coins < cost;
+      button.addEventListener('click', () => buyUpgrade(def.id));
+    }
+    card.appendChild(button);
+    upgradeCardsEl.appendChild(card);
+  }
+}
+
+// Buy the next level of an upgrade.
+function buyUpgrade(id) {
+  const def = UPGRADE_CATALOG.find((u) => u.id === id);
+  if (!def) return;
+  const level = getUpgradeLevel(id);
+  if (level >= def.maxLevel) return;
+  const cost = upgradeCost(def);
+  if (coins < cost) {
+    shopMessageEl.textContent = `You need 🪙${cost} for the ${def.name} upgrade. Fly through some rings first!`;
+    return;
+  }
+  coins -= cost;
+  upgradeLevels[id] = level + 1;
+  saveShop();
+  showCoins();
+  drawShopCards();
+  shopMessageEl.textContent = `${def.name} upgraded to level ${upgradeLevels[id]}!`;
 }
 
 // Fly the given plane (you must own it first).
@@ -953,6 +1073,7 @@ function buyPlane(id) {
 function openShop() {
   if (!inMenu) return;
   hideAchievements();
+  hideLeaderboard();
   document.getElementById('menu').style.display = 'none';
   shopScreen.style.display = 'flex';
   shopMessageEl.textContent = '';
@@ -1323,6 +1444,143 @@ function updateRings(dt) {
     }
     ring.lastSide = side;
   }
+}
+
+// ---- Race gates ----
+// Race mode gives you 10 glowing gates to fly through in order. Only the next
+// gate is shown, and the finish gate is gold. Fly through all 10 to finish the
+// race and try to beat your best time (saved in this browser).
+const raceGates = [];
+let raceTime = 0;       // seconds since the race started
+let raceGateIndex = 0;  // which gate you are heading for next
+const raceGateLabel = document.getElementById('raceGate');
+const raceTimeLabel = document.getElementById('raceTime');
+const raceSide = new THREE.Vector3();
+const raceCrossing = new THREE.Vector3();
+
+function makeRaceGates() {
+  const geometry = new THREE.TorusGeometry(RACE_GATE_RADIUS + 1, 1.2, 8, 20);
+  const gateMaterial = new THREE.MeshLambertMaterial({ color: 0x35e6ff, emissive: 0x0a5a70, flatShading: true });
+  const finishMaterial = new THREE.MeshLambertMaterial({ color: 0xffd23a, emissive: 0x6b4a00, flatShading: true });
+  const startPoint = plane.pos.clone();
+  const routePos = plane.pos.clone();
+  const heading = START_HEADING.clone();
+  const points = [];
+  const ups = [];
+
+  // First work out where every gate goes: a zig-zag course that climbs and dives.
+  for (let i = 0; i < RACE_GATE_COUNT; i++) {
+    moveAroundGlobe(routePos, heading, 0, i === 0 ? 150 : RACE_GATE_SPACING);
+    const up = routePos.clone().normalize();
+    const side = new THREE.Vector3().crossVectors(heading, up).normalize();
+    const offset = i === 0 ? 0 : (i % 2 === 1 ? RACE_GATE_OFFSET : -RACE_GATE_OFFSET);
+    const wiggle = Math.sin(i * 1.4) * 9;
+    // Keep every gate comfortably above the ground, even over tall hills.
+    const altitude = Math.max(
+      GLOBE_RADIUS + CRUISE_ALTITUDE + 10 + wiggle,
+      GLOBE_RADIUS + groundHeight(up) + MIN_CLEARANCE + 8,
+    );
+    points.push(up.clone().multiplyScalar(altitude).addScaledVector(side, offset));
+    ups.push(up);
+  }
+
+  // Now make the gates, each facing along the bend in the course.
+  for (let i = 0; i < RACE_GATE_COUNT; i++) {
+    const position = points[i];
+    const up = ups[i];
+    let facing;
+    if (i === 0) facing = position.clone().sub(startPoint);
+    else if (i === RACE_GATE_COUNT - 1) facing = position.clone().sub(points[i - 1]);
+    else facing = points[i + 1].clone().sub(points[i - 1]);
+    facing.addScaledVector(up, -facing.dot(up)).normalize();
+    if (facing.lengthSq() < 0.001) facing.copy(START_HEADING);
+
+    const mesh = new THREE.Mesh(geometry, i === RACE_GATE_COUNT - 1 ? finishMaterial : gateMaterial);
+    mesh.position.copy(position);
+    mesh.quaternion.setFromUnitVectors(FORWARD, facing);
+    mesh.visible = false;
+    scene.add(mesh);
+    raceGates.push({ mesh, position, facing, lastSide: null });
+  }
+}
+makeRaceGates();
+
+// Shows a race time like 0:12.4 (minutes, seconds, tenths of a second).
+function formatRaceTime(seconds) {
+  const safe = Math.max(0, seconds);
+  const minutes = Math.floor(safe / 60);
+  const secs = Math.floor(safe % 60);
+  const tenths = Math.floor((safe - Math.floor(safe)) * 10);
+  return `${minutes}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+function showRaceHud() {
+  const gate = raceGates[raceGateIndex];
+  if (gate) {
+    const distance = Math.round(gate.position.distanceTo(plane.pos));
+    raceGateLabel.textContent = `${raceGateIndex + 1} / ${RACE_GATE_COUNT} · ${distance} m`;
+  } else {
+    raceGateLabel.textContent = `${RACE_GATE_COUNT} / ${RACE_GATE_COUNT} ✓`;
+  }
+  raceTimeLabel.textContent = formatRaceTime(raceTime);
+}
+
+// Gets everything ready for a race and clears the other objects out of the way.
+function startRace() {
+  raceTime = 0;
+  raceGateIndex = 0;
+  for (let i = 0; i < raceGates.length; i++) {
+    const gate = raceGates[i];
+    gate.lastSide = null;
+    gate.mesh.visible = i === 0;
+    gate.mesh.scale.setScalar(1);
+  }
+  // The race course is just gates: no golden rings, balloons, gift boxes, enemies or portals.
+  for (const ring of rings) ring.mesh.visible = false;
+  for (const balloon of balloons) balloon.mesh.visible = false;
+  for (const box of powerBoxes) box.mesh.visible = false;
+  for (const enemy of enemies) enemy.mesh.visible = false;
+  for (const portal of portals) portal.mesh.visible = false;
+  boss.mesh.visible = false;
+  boss.fire.visible = false;
+  returnPortal.mesh.visible = false;
+  showRaceHud();
+}
+
+function passRaceGate() {
+  const gate = raceGates[raceGateIndex];
+  if (!gate) return;
+  gate.mesh.visible = false;
+  earnCoins(RACE_GATE_COINS);
+  raceGateIndex++;
+  if (raceGateIndex >= RACE_GATE_COUNT) {
+    endGame('RACE COMPLETE!');
+    return;
+  }
+  const next = raceGates[raceGateIndex];
+  next.lastSide = null;
+  next.mesh.visible = true;
+  next.mesh.scale.setScalar(1);
+  showNotice(`🏁 Gate ${raceGateIndex} cleared! Next: gate ${raceGateIndex + 1}`, 1.5);
+}
+
+function updateRace(dt) {
+  if (mode !== 'race' || inMenu || gameOver) return;
+  raceTime += dt;
+  const gate = raceGates[raceGateIndex];
+  if (gate) {
+    // Make the gate you need to fly through pulse a little so it is easy to spot.
+    gate.mesh.scale.setScalar(1 + Math.sin(raceTime * 5) * 0.05);
+    // Did the plane pass through the flat face of the gate this frame?
+    const side = raceSide.copy(plane.pos).sub(gate.position).dot(gate.facing);
+    if (gate.lastSide !== null && side !== 0 && Math.sign(side) !== Math.sign(gate.lastSide)) {
+      const t = gate.lastSide / (gate.lastSide - side);
+      raceCrossing.copy(plane.pos).sub(plane.prevPos).multiplyScalar(t).add(plane.prevPos);
+      if (raceCrossing.distanceTo(gate.position) < RACE_GATE_RADIUS) passRaceGate();
+    }
+    gate.lastSide = side;
+  }
+  showRaceHud();
 }
 
 // ---- Power-up boxes ----
@@ -1813,19 +2071,156 @@ function hitPlayer() {
 }
 
 // ---- Game modes ----
-// The game starts on a menu with two modes:
+// The game starts on a menu with three single-player modes:
 //   'free'   free flight: no clock
 //   'arcade' race the clock: rings, balloons and enemies add time and points, hits cost time
+//   'race'   race the clock upward: fly through 10 gates for the fastest time
 let inMenu = true; // true while the menu is showing
 let mode = 'free';
 let timeLeft = 0;  // seconds on the clock (arcade only)
 let score = 0;
 let bestScore = 0;
+let bestRaceTime = null; // fastest race time, in seconds (null until you finish one)
 try {
   bestScore = Number(localStorage.getItem('skyAcesBest')) || 0;
+  const savedBestRace = Number(localStorage.getItem('skyAcesBestRace2'));
+  if (Number.isFinite(savedBestRace) && savedBestRace > 0) bestRaceTime = savedBestRace;
 } catch {
   // this browser does not allow saving: the best score then only lasts until the page closes
 }
+
+// ============================================================
+//  LEADERBOARD
+//  Your best five Arcade scores and fastest five Race times,
+//  saved in this browser.
+// ============================================================
+const LEADERBOARD_SIZE = 5;
+const leaderboardScreen = document.getElementById('leaderboard');
+const leaderboardButtonDesc = document.getElementById('leaderboardButtonDesc');
+const arcadeLeaderboardEl = document.getElementById('arcadeLeaderboard');
+const raceLeaderboardEl = document.getElementById('raceLeaderboard');
+
+function loadLeaderboard(key, field) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((entry) => entry && Number.isFinite(entry[field]) && entry[field] > 0)
+      .map((entry) => ({
+        [field]: entry[field],
+        plane: typeof entry.plane === 'string' ? entry.plane : 'Pilot',
+        date: Number.isFinite(entry.date) ? entry.date : 0,
+      }))
+      .sort((a, b) => (field === 'time' ? a.time - b.time : b.score - a.score))
+      .slice(0, LEADERBOARD_SIZE);
+  } catch {
+    return [];
+  }
+}
+
+const arcadeLeaderboard = loadLeaderboard('skyAcesArcadeLeaderboard', 'score');
+const raceLeaderboard = loadLeaderboard('skyAcesRaceLeaderboard', 'time');
+// If you had a best score or time saved before the leaderboard existed, show it too.
+if (arcadeLeaderboard.length === 0 && bestScore > 0) arcadeLeaderboard.push({ score: bestScore, plane: '—', date: 0 });
+if (raceLeaderboard.length === 0 && bestRaceTime !== null) raceLeaderboard.push({ time: bestRaceTime, plane: '—', date: 0 });
+
+function saveLeaderboard() {
+  try {
+    localStorage.setItem('skyAcesArcadeLeaderboard', JSON.stringify(arcadeLeaderboard));
+    localStorage.setItem('skyAcesRaceLeaderboard', JSON.stringify(raceLeaderboard));
+  } catch {
+    // could not save: the board still lasts until this page closes
+  }
+}
+
+function addLeaderboardEntry(list, field, value) {
+  const entry = { [field]: value, plane: selectedPlaneDef.name, date: Date.now() };
+  list.push(entry);
+  if (field === 'time') list.sort((a, b) => a.time - b.time);
+  else list.sort((a, b) => b.score - a.score);
+  if (list.length > LEADERBOARD_SIZE) list.length = LEADERBOARD_SIZE;
+  saveLeaderboard();
+  return entry;
+}
+
+function formatLeaderboardDate(stamp) {
+  if (!stamp) return '';
+  const date = new Date(stamp);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function drawLeaderboardList(element, list, field, formatValue) {
+  element.textContent = '';
+  if (list.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'leaderboardEmpty';
+    empty.textContent = 'Nothing here yet — go and fly!';
+    element.appendChild(empty);
+    return;
+  }
+  const medals = ['🥇', '🥈', '🥉', '4.', '5.'];
+  list.forEach((entry, index) => {
+    const row = document.createElement('div');
+    row.className = `leaderboardRow${index === 0 ? ' first' : ''}`;
+    const rank = document.createElement('span');
+    rank.className = 'leaderboardRank';
+    rank.textContent = medals[index] || `${index + 1}.`;
+    const value = document.createElement('span');
+    value.className = 'leaderboardValue';
+    value.textContent = formatValue(entry[field]);
+    const meta = document.createElement('span');
+    meta.className = 'leaderboardMeta';
+    const dateText = formatLeaderboardDate(entry.date);
+    meta.textContent = dateText ? `${entry.plane} · ${dateText}` : entry.plane;
+    row.append(rank, value, meta);
+    element.appendChild(row);
+  });
+}
+
+function updateLeaderboardButton() {
+  const topArcade = arcadeLeaderboard[0];
+  const topRace = raceLeaderboard[0];
+  const bits = [];
+  if (topArcade) bits.push(`🏆 ${topArcade.score.toLocaleString()}`);
+  if (topRace) bits.push(`🏁 ${formatRaceTime(topRace.time)}`);
+  if (leaderboardButtonDesc) {
+    leaderboardButtonDesc.textContent = bits.length
+      ? `Your best: ${bits.join(' · ')}`
+      : 'See your best Arcade scores and Race times.';
+  }
+}
+
+function drawLeaderboard() {
+  drawLeaderboardList(arcadeLeaderboardEl, arcadeLeaderboard, 'score', (value) => value.toLocaleString());
+  drawLeaderboardList(raceLeaderboardEl, raceLeaderboard, 'time', (value) => formatRaceTime(value));
+  updateLeaderboardButton();
+}
+
+function openLeaderboard() {
+  if (!inMenu || leaderboardScreen.style.display === 'flex') return;
+  hideShop();
+  hideAchievements();
+  document.getElementById('lobby').style.display = 'none';
+  document.getElementById('menu').style.display = 'none';
+  leaderboardScreen.style.display = 'flex';
+  drawLeaderboard();
+}
+
+function hideLeaderboard() {
+  leaderboardScreen.style.display = 'none';
+  if (inMenu) document.getElementById('menu').style.display = 'flex';
+}
+
+function toggleLeaderboard() {
+  if (leaderboardScreen.style.display === 'flex') hideLeaderboard();
+  else openLeaderboard();
+}
+
+document.getElementById('leaderboardButton').addEventListener('click', openLeaderboard);
+const leaderboardBackButton = document.getElementById('leaderboardBack');
+if (leaderboardBackButton) leaderboardBackButton.addEventListener('click', hideLeaderboard);
+updateLeaderboardButton();
 
 const menuScreen = document.getElementById('menu');
 const scoreLabel = document.getElementById('score');
@@ -1848,7 +2243,7 @@ function reward(points, seconds) {
   score += points;
   scoreLabel.textContent = score;
   recordAchievementHighScore(score);
-  changeTime(seconds);
+  changeTime(seconds > 0 ? Math.round(seconds * timeUpgradeMul()) : seconds);
 }
 
 function changeTime(seconds) {
@@ -1884,7 +2279,7 @@ function resetPlane() {
   plane.heading.copy(START_HEADING);
   plane.bank = 0;
   plane.pitch = 0;
-  plane.speed = PLANE_SPEED * selectedPlaneDef.speedMul;
+  plane.speed = PLANE_SPEED * selectedPlaneDef.speedMul * speedUpgradeMul();
   plane.looping = false;
   cameraHeading.copy(plane.heading);
   cameraUp.copy(plane.up);
@@ -1892,14 +2287,16 @@ function resetPlane() {
 }
 
 function startMode(chosen) {
-  if (!inMenu || (chosen !== 'arcade' && chosen !== 'free')) return;
+  if (!inMenu || (chosen !== 'arcade' && chosen !== 'free' && chosen !== 'race')) return;
   hideShop(); // starting a flight closes the shop if it was open
   hideAchievements();
+  hideLeaderboard();
   mode = chosen;
   inMenu = false;
   addAchievementStat('flights');
   document.body.classList.remove('menu');
   document.body.classList.toggle('arcade', mode === 'arcade');
+  document.body.classList.toggle('race', mode === 'race');
   menuScreen.style.display = 'none';
   resetPlane();
 
@@ -1909,6 +2306,7 @@ function startMode(chosen) {
     scoreLabel.textContent = score;
     showTime();
   }
+  if (mode === 'race') startRace();
 }
 
 function endGame(title) {
@@ -1925,7 +2323,25 @@ function endGame(title) {
         // could not save: never mind
       }
     }
+    if (score > 0) addLeaderboardEntry(arcadeLeaderboard, 'score', score);
     stats = `Score: ${score} &nbsp;&bull;&nbsp; Best: ${bestScore}<br>${stats}`;
+  }
+  if (mode === 'race') {
+    const finished = raceGateIndex >= RACE_GATE_COUNT;
+    if (finished) {
+      if (bestRaceTime === null || raceTime < bestRaceTime) {
+        bestRaceTime = raceTime;
+        try {
+          localStorage.setItem('skyAcesBestRace2', String(bestRaceTime));
+        } catch {
+          // could not save: never mind
+        }
+      }
+      addLeaderboardEntry(raceLeaderboard, 'time', raceTime);
+    }
+    stats = finished
+      ? `Time: ${formatRaceTime(raceTime)} &nbsp;&bull;&nbsp; Best: ${formatRaceTime(bestRaceTime)}`
+      : `Gates: ${raceGateIndex} / ${RACE_GATE_COUNT}`;
   }
   stats += `<br>🪙 Coins: ${coins}`;
   document.getElementById('finalStats').innerHTML = stats;
@@ -2362,14 +2778,20 @@ const KEY_MAP = {
 
 window.addEventListener('keydown', (event) => {
   startMusic(); // browsers only allow sound after a key press or a click
-  if (inMenu) { // menu shortcuts: 1 and 2 fly, 3 opens the shop, 4 opens achievements
+  if (inMenu) { // menu shortcuts: 1 and 2 fly, R races, 3 opens the shop, 4 opens achievements, L opens the leaderboard
     if (event.code === 'Digit1' || event.code === 'Numpad1') startMode('arcade');
     if (event.code === 'Digit2' || event.code === 'Numpad2') startMode('free');
+    if (event.code === 'KeyR') startMode('race');
     if ((event.code === 'Digit3' || event.code === 'Numpad3') && !event.repeat) toggleShop();
+    if ((event.code === 'KeyL') && !event.repeat) toggleLeaderboard();
   }
   if ((event.code === 'Digit4' || event.code === 'Numpad4') && !event.repeat) toggleAchievements();
   if (event.code === 'Escape' && achievementsScreen.style.display === 'flex') {
     hideAchievements();
+    return;
+  }
+  if (event.code === 'Escape' && leaderboardScreen.style.display === 'flex') {
+    hideLeaderboard();
     return;
   }
   if (event.code === 'Escape' && multiplayer) location.reload(); // leave the multiplayer game
@@ -2394,7 +2816,7 @@ window.addEventListener('contextmenu', (event) => event.preventDefault()); // no
 
 // ---- Gamepad ----
 const pad = { turn: 0, climb: 0, fire: false, faster: false, slower: false, loop: false, start: false };
-const padWas = { loop: false, start: false, fire: false, slower: false }; // what was pressed last frame, so one press counts once
+const padWas = { loop: false, start: false, fire: false, slower: false, faster: false }; // what was pressed last frame, so one press counts once
 
 // Ignores a stick that is only slightly off-centre, so the plane does not drift on its own.
 function stick(value) {
@@ -2536,10 +2958,11 @@ function readInput() {
   if (pad.loop && !padWas.loop) startLoop();
   if (pad.start && !padWas.start && gameOver) location.reload();
 
-  // On the menu, A picks arcade, X picks free flight and B opens the shop.
+  // On the menu, A picks arcade, X picks free flight, Y picks race and B opens the shop.
   if (inMenu) {
     if (pad.fire && !padWas.fire) startMode('arcade');
     if (pad.slower && !padWas.slower) startMode('free');
+    if (pad.faster && !padWas.faster) startMode('race');
     if (pad.loop && !padWas.loop) toggleShop();
   }
 
@@ -2547,6 +2970,7 @@ function readInput() {
   padWas.start = pad.start;
   padWas.fire = pad.fire;
   padWas.slower = pad.slower;
+  padWas.faster = pad.faster;
 }
 
 window.addEventListener('resize', () => {
@@ -3034,7 +3458,7 @@ function spawnAwayFromOthers() {
   plane.heading.addScaledVector(plane.up, -plane.heading.dot(plane.up)).normalize();
   plane.bank = 0;
   plane.pitch = 0;
-  plane.speed = PLANE_SPEED * selectedPlaneDef.speedMul;
+  plane.speed = PLANE_SPEED * selectedPlaneDef.speedMul * speedUpgradeMul();
   plane.looping = false;
   cameraHeading.copy(plane.heading);
   cameraUp.copy(plane.up);
@@ -3210,6 +3634,13 @@ function updateFinder() {
       targetPos = nearest.pos;
       targetLabel = `${nearest.name} ${Math.round(nearestDistance)} m`;
     }
+  } else if (!inMenu && !gameOver && mode === 'race') {
+    // In a race, point to the next glowing gate.
+    const gate = raceGates[raceGateIndex];
+    if (gate) {
+      targetPos = gate.position;
+      targetLabel = `🏁 Gate ${raceGateIndex + 1} · ${Math.round(gate.position.distanceTo(plane.pos))} m`;
+    }
   } else if (!inMenu && !gameOver) {
     for (const box of powerBoxes) {
       if (box.type.id !== 'turbo') continue;
@@ -3371,13 +3802,14 @@ function updateFlight(dt) {
   // a little, and climbing slows you down.
   const throttle = (input.faster ? 1 : 0) - (input.slower ? 1 : 0);
   const turboMul = turboTime > 0 ? TURBO_MUL : 1; // the Turbo power-up makes every speed faster
+  const speedMul = selectedPlaneDef.speedMul * speedUpgradeMul(); // plane + Engine upgrade
   const wantedSpeed = ((throttle > 0 ? BOOST_SPEED : throttle < 0 ? BRAKE_SPEED : PLANE_SPEED)
-    * selectedPlaneDef.speedMul * turboMul)
+    * speedMul * turboMul)
     - Math.sin(plane.pitch) * DIVE_BOOST;
-  plane.speed += (THREE.MathUtils.clamp(wantedSpeed, MIN_SPEED, MAX_SPEED * selectedPlaneDef.speedMul * turboMul) - plane.speed) * Math.min(1, 1.5 * dt);
+  plane.speed += (THREE.MathUtils.clamp(wantedSpeed, MIN_SPEED, MAX_SPEED * speedMul * turboMul) - plane.speed) * Math.min(1, 1.5 * dt);
 
   // A banked plane turns: roll right and the nose swings right.
-  plane.heading.applyAxisAngle(plane.up, -Math.sin(plane.bank) * TURN_RATE * selectedPlaneDef.turnMul * dt);
+  plane.heading.applyAxisAngle(plane.up, -Math.sin(plane.bank) * TURN_RATE * selectedPlaneDef.turnMul * turnUpgradeMul() * dt);
 
   // Move forward along the ground, and up or down if climbing or diving.
   moveAroundGlobe(plane.pos, plane.heading, plane.pitch, plane.speed * dt);
@@ -3436,8 +3868,9 @@ const bulletAim = new THREE.Vector3();
 function updateBullets(dt) {
   // Hold Space to keep firing. Two guns, so two bullets per shot.
   fireCooldown -= dt;
-  if (input.fire && !plane.looping && !gameOver && fireCooldown <= 0) {
-    fireCooldown = rapidTime > 0 ? RAPID_INTERVAL : FIRE_INTERVAL; // Rapid Guns fire much faster
+  if (mode !== 'race' && input.fire && !plane.looping && !gameOver && fireCooldown <= 0) {
+    // Rapid Guns fire much faster, and the Guns upgrade shortens the wait for both.
+    fireCooldown = (rapidTime > 0 ? RAPID_INTERVAL : FIRE_INTERVAL) * gunUpgradeMul();
     flashTime = 0.06;
     flash.rotation.z = Math.random() * Math.PI;
     for (const side of [-1, 1]) {
@@ -3868,19 +4301,23 @@ function update(dt) {
 
   plane.prevPos.copy(plane.pos);
   updatePlane(dt);
-  updatePortals(dt);
+  if (mode !== 'race') updatePortals(dt);
   updateBullets(dt);
-  updateRings(dt);
-  updatePowerUps(dt);
-  updateEnemies(dt);
-  updateBoss(dt);
-  updateReturnPortal(dt);
-  if (pendingBossTeleport) { // you just became an Ace: off to the boss dimension!
-    pendingBossTeleport = false;
-    enterBossDimension();
+  if (mode === 'race') {
+    updateRace(dt);
+  } else {
+    updateRings(dt);
+    updatePowerUps(dt);
+    updateEnemies(dt);
+    updateBoss(dt);
+    updateReturnPortal(dt);
+    if (pendingBossTeleport) { // you just became an Ace: off to the boss dimension!
+      pendingBossTeleport = false;
+      enterBossDimension();
+    }
+    updateEnemyBullets(dt);
+    updateBalloons(dt);
   }
-  updateEnemyBullets(dt);
-  updateBalloons(dt);
   updateCamera(dt);
   updateCrosshair();
   updateSpeedometer();
@@ -3918,7 +4355,20 @@ window.skyAces = {
   get coins() { return coins; },
   get ownedPlanes() { return [...ownedPlaneIds]; },
   get selectedPlane() { return selectedPlaneId; },
-  earnCoins, buyPlane, choosePlane, openShop,
+  get upgrades() { return { ...upgradeLevels }; },
+  get raceTime() { return raceTime; },
+  get raceGate() { return raceGateIndex; },
+  get raceBest() { return bestRaceTime; },
+  raceGates,
+  leaderboard: {
+    get arcade() { return [...arcadeLeaderboard]; },
+    get race() { return [...raceLeaderboard]; },
+    addArcade: (score) => addLeaderboardEntry(arcadeLeaderboard, 'score', score),
+    addRace: (time) => addLeaderboardEntry(raceLeaderboard, 'time', time),
+    open: openLeaderboard,
+    close: hideLeaderboard,
+  },
+  earnCoins, buyPlane, choosePlane, buyUpgrade, openShop,
   achievements: {
     definitions: ACHIEVEMENTS,
     stats: achievementStats,
